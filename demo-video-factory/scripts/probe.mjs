@@ -94,7 +94,7 @@ const SEM = {
   threshold: /(threshold|baseline|limit|rule|criteria|warn)/i,
 }
 const ANCHOR_CLASS = /class(?:Name)?\s*=\s*(?:"([^"]+)"|'([^']+)'|\{`([^`]+)`\})/g
-const ANCHOR_CSS = /\.([a-zA-Z][\w-]*(?:verdict|conclusion|insight|summary|reason|evidence|analysis|suggest|recommend|threshold|baseline|limit|verdict|next-step)[\w-]*)\b/g
+const ANCHOR_CSS = /\.([a-zA-Z][\w-]*(?:verdict|conclusion|insight|summary|reason|evidence|analysis|suggest|recommend|threshold|baseline|limit|next-step)[\w-]*)\b/g
 
 for (const f of files) {
   let text
@@ -182,7 +182,6 @@ for (const f of files) {
     const s = clean(m[1])
     if (!/[\u4e00-\u9fa5]/.test(s)) continue
     if (/^[\s\d\W]+$/.test(s.replace(/[\u4e00-\u9fa5]/g, ''))) continue
-    if (!/[\u4e00-\u9fa5]/.test(s)) continue
     if (/^(http|\/)/.test(s)) continue
     if (/[{}<>]/.test(s)) continue
     if (/\$\{/.test(s)) continue
