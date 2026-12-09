@@ -3,7 +3,7 @@
 // 只采事实，不做判断——判断交给 score.json（模型写，带理由）。
 //
 // 用法:
-//   node survey.mjs --base http://localhost:5174 --user admin --pass admin123
+//   node survey.mjs --base http://localhost:5174   # 口令走 --pass 或环境变量 DEMO_USER / DEMO_PASS，不硬编码
 //   node survey.mjs --base http://localhost:5174 --out scenarios/system.json --wait 2500
 import fs from 'node:fs'
 import path from 'node:path'
@@ -16,8 +16,8 @@ const arg = (k, d) => {
 }
 
 const base = arg('base', 'http://localhost:5174').replace(/\/$/, '')
-const user = arg('user', 'admin')
-const pass = arg('pass', 'admin123')
+const user = arg('user', process.env.DEMO_USER || 'admin')
+const pass = arg('pass', process.env.DEMO_PASS || '')
 const wait = Number(arg('wait', 2600))
 const outFile = arg('out', path.resolve('scenarios', 'system.json'))
 
@@ -45,6 +45,11 @@ if (!noLogin) {
 if (noLogin) console.log('按免登录系统处理（--no-login）')
 else if (!loginRequired) console.log('未检测到登录表单，按免登录系统继续')
 else {
+  if (!pass) {
+    console.error('该系统需要登录，但未提供口令：用 --pass 或环境变量 DEMO_PASS 提供')
+    await ctx.close()
+    process.exit(1)
+  }
   const usr = page.locator('input[type="text"], input[type="email"]').first()
   if (await usr.count()) await usr.fill(user)
   await pwd.fill(pass)

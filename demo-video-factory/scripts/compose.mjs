@@ -79,7 +79,9 @@ for (let i = 0; i < tl.length; i++) {
   fc.push(`[${i + 1}:a]adelay=${ms}|${ms}[a${i}]`)
 }
 const mixIn = tl.map((_, i) => `[a${i}]`).join('')
-fc.push(`${mixIn}amix=inputs=${tl.length}:duration=longest:dropout_transition=0[voice]`)
+// normalize=0 必须加：adelay 错峰排布的流要到结尾才 EOF，amix 默认归一化会把
+// 前面的句子压到 1/N 音量、随流结束逐渐恢复，成片表现为「旁白音量越播越大」
+fc.push(`${mixIn}amix=inputs=${tl.length}:duration=longest:dropout_transition=0:normalize=0[voice]`)
 
 if (bgm) {
   // 背景音乐：循环到视频长度 → 压到极低 → 首尾淡入淡出 → 人声出现时自动让位（ducking）

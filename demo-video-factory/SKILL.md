@@ -3,8 +3,8 @@ name: demo-video-factory
 description: 为「已在本地跑起来的 Web 系统」一条龙制作录屏+口播解说+烧录字幕的场景讲解视频。按目标时长（不限档位）写口播脚本，edge-tts 预合成实测句长，配音驱动无头 Chrome 录制，抽帧校验音画一致后才交付。当用户说：做讲解视频、录屏、口播、场景演示视频、把这套系统录成视频、重录某段旁白时使用。不适用于：剪辑实拍素材、纯动画/MG、PPT 视频、App 真机录屏、asciinema 终端幕，或不烧字幕交付。
 metadata:
   author: "wangcs"
-  version: "1.4.0"
-  changelog: "1.4.0 业务建模阶段(scene-map 强制产物 + probe 源码摘要)、事件优先分镜(--events)、标注锚点语义化(text/fit/labelPos/shade)、fixed 区域放大边界；1.3.0 虚拟光标+点击涟漪、waitStable、profile 复用、字幕暗带自适应；1.2.0 镜头语言、档案采集、分镜规划、背景音乐；1.1.0 原版管线"
+  version: "1.4.1"
+  changelog: "1.4.1 修复旁白混音缺 normalize=0 导致的音量渐强、移除 survey 默认口令硬编码、重录成片移入旧版归档、probe 行号查询改二分；1.4.0 业务建模阶段(scene-map 强制产物 + probe 源码摘要)、事件优先分镜(--events)、标注锚点语义化(text/fit/labelPos/shade)、fixed 区域放大边界；1.3.0 虚拟光标+点击涟漪、waitStable、profile 复用、字幕暗带自适应；1.2.0 镜头语言、档案采集、分镜规划、背景音乐；1.1.0 原版管线"
 ---
 
 # Demo Video Factory · 录屏口播视频工厂

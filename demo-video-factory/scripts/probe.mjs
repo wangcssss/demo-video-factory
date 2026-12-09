@@ -31,7 +31,7 @@ if (!srcArg) {
 }
 
 const CODE_EXT = new Set(['.vue', '.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx', '.py', '.java', '.go', '.kt', '.rb', '.php', '.cs'])
-const SKIP_DIR = /^(node_modules|dist|build|out|coverage|\.git|\.next|\.nuxt|\.output|target|vendor|__pycache__|venv|\.venv|static\/assets)$/
+const SKIP_DIR = /^(node_modules|dist|build|out|coverage|\.git|\.next|\.nuxt|\.output|target|vendor|__pycache__|venv|\.venv|assets)$/
 const SKIP_FILE = /(\.min\.|\.bundle\.|\.map$|\.d\.ts$|package-lock\.json)/
 
 const roots = srcArg.split(',').map(s => path.resolve(s.trim())).filter(Boolean)
@@ -53,7 +53,21 @@ const walk = dir => {
 roots.forEach(walk)
 
 const rel = p => path.relative(process.cwd(), p) || p
-const lineOf = (text, idx) => text.slice(0, idx).split('\n').length
+// 行号查询：每文件预计算行首偏移数组 + 二分。朴素 slice+split 对每个匹配全文扫描，
+// 大仓库（几千文件、数百个中文长句）会退化成近似平方复杂度
+const makeLineFinder = (text) => {
+  const starts = [0]
+  for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) === 10) starts.push(i + 1)
+  return idx => {
+    let lo = 0, hi = starts.length - 1
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1
+      if (starts[mid] <= idx) lo = mid
+      else hi = mid - 1
+    }
+    return lo + 1
+  }
+}
 const uniqBy = (arr, keyFn) => {
   const seen = new Set()
   return arr.filter(x => {
@@ -87,6 +101,7 @@ for (const f of files) {
   try { text = fs.readFileSync(f, 'utf8') } catch { continue }
   if (text.length > 600_000) continue
   const isVue = f.endsWith('.vue')
+  const lineAt = makeLineFinder(text)
 
   // ① 路由
   const routeRe = /(?:path\s*:\s*|path\s*=\s*|<Route[^>]*\spath\s*=\s*|@(?:app|router|bp)\.(?:route|get|post)\(\s*)['"`]([^'"`]+)['"`]/g
@@ -105,7 +120,7 @@ for (const f of files) {
       route: p,
       title: titleM ? titleM[1] : comp,
       file: rel(f),
-      line: lineOf(text, m.index),
+      line: lineAt(m.index),
     })
   }
 
@@ -118,11 +133,11 @@ for (const f of files) {
     const lineEnd = text.indexOf('\n', m.index)
     const lineText = text.slice(lineStart, lineEnd < 0 ? text.length : lineEnd)
     const method = (lineText.match(/\b(GET|POST|PUT|PATCH|DELETE)\b/) || [])[1] || ''
-    endpoints.push({ endpoint: u, method, file: rel(f), line: lineOf(text, m.index) })
+    endpoints.push({ endpoint: u, method, file: rel(f), line: lineAt(m.index) })
   }
   const decorRe = /@(?:GetMapping|PostMapping|RequestMapping|PutMapping|DeleteMapping)\(\s*(?:value\s*=\s*)?["']([^"']+)["']/g
   while ((m = decorRe.exec(text))) {
-    endpoints.push({ endpoint: m[1], file: rel(f), line: lineOf(text, m.index) })
+    endpoints.push({ endpoint: m[1], file: rel(f), line: lineAt(m.index) })
   }
 
   // ③ 状态 / 枚举：const X = { A: '中文' } 或 枚举数组
@@ -133,7 +148,7 @@ for (const f of files) {
       const pairs = [...body.matchAll(/([A-Za-z_][\w-]*)\s*:\s*['"`]([^'"`]{1,20})['"`]/g)]
         .map(x => `${x[1]} → ${x[2]}`)
       if (pairs.length >= 2 && /(status|state|阶段|状态)/i.test(m[1] + body)) {
-        enums.push({ name: m[1], values: pairs.slice(0, 12), file: rel(f), line: lineOf(text, m.index) })
+        enums.push({ name: m[1], values: pairs.slice(0, 12), file: rel(f), line: lineAt(m.index) })
       }
     }
   }
@@ -147,7 +162,7 @@ for (const f of files) {
       for (const c of cls) {
         for (const [kind, re] of Object.entries(SEM)) {
           if (re.test(c)) {
-            anchors.push({ selector: '.' + c, kind, file: rel(f), line: lineOf(text, am.index) })
+            anchors.push({ selector: '.' + c, kind, file: rel(f), line: lineAt(am.index) })
           }
         }
       }
@@ -157,7 +172,7 @@ for (const f of files) {
   ANCHOR_CSS.lastIndex = 0
   while ((cm = ANCHOR_CSS.exec(text))) {
     for (const [kind, re] of Object.entries(SEM)) {
-      if (re.test(cm[1])) anchors.push({ selector: '.' + cm[1], kind, file: rel(f), line: lineOf(text, cm.index) })
+      if (re.test(cm[1])) anchors.push({ selector: '.' + cm[1], kind, file: rel(f), line: lineAt(cm.index) })
     }
   }
 
@@ -173,7 +188,7 @@ for (const f of files) {
     if (/\$\{/.test(s)) continue
     const cjk = (s.match(/[\u4e00-\u9fa5]/g) || []).length
     if (cjk < 8) continue
-    cjkAll.push({ text: s, file: rel(f), line: lineOf(text, m.index) })
+    cjkAll.push({ text: s, file: rel(f), line: lineAt(m.index) })
   }
 }
 

@@ -15,7 +15,6 @@
 
 ```sh
 sh scripts/setup.sh          # 装依赖（playwright + ffmpeg 到 ~/.demo-video/deps，pip 装 edge-tts）
-sh scripts/setup.sh --check  # 环境体检：缺什么直接给一条修复命令
 ```
 
 默认走国内镜像，可用 `NPM_REGISTRY` / `PIP_INDEX_URL` 覆盖。
@@ -36,14 +35,14 @@ DSL 与旁白规则见 `references/dsl.md`。
 
 ## 支持环境
 
-macOS 实测为主。Windows / Linux 可用但需自备中文字体——字幕字体按平台自动回退，
-也可用 `DVF_SUB_FONT` 指定；缺字体时字幕会变成方块，`setup.sh --check` 会提前报出来。
+macOS 实测为主。Windows / Linux 可用但需自备中文字体（字幕样式使用 PingFang SC，
+缺字体时由渲染器近似替代或显示方块），请确保系统装有中文字体。
 
 ## 隐私
 
 - 只有**旁白文本**发送到 Microsoft Edge TTS，预合成前会打印待发送清单；项目代码、页面内容、录屏文件不出本机。
-- 登录态浏览器 profile 写在系统临时目录，录制结束即删除，不落项目、不进仓库。
-- 账号口令只从环境变量 `DVF_USER` / `DVF_PASS` 取，不写进脚本或配置。
+- 登录态浏览器 profile 持久保存在 `~/.demo-video/profile-<场景id>`（可用 `DEMO_VIDEO_PROFILE` 覆盖），跨次录制复用以免重复登录；其中含 Cookies 等登录凭据，请勿分享该目录，不用时可整个删除。
+- 账号口令只从环境变量 `DEMO_USER` / `DEMO_PASS` 或命令行参数取，不写进脚本或配置。
 - `out/` 自动生成 `.gitignore`，录屏产物不入库；重录时上一版成片移入 `out/<id>/旧版/`，不删除。
 
 ## 商用注意

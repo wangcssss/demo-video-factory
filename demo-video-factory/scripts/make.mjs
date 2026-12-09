@@ -2,7 +2,7 @@
 // 配音驱动录屏流水线：node <skill>/scripts/make.mjs <scenario.mjs> [voice]
 // ① 预合成全部解说拿到精确句长 ② 每步画面停留 = max(操作耗时, 音频+tail)，结构上杜绝人声重叠
 // ③ 录制完成后调用 compose.mjs 复用 mp3 烧 ASS 字幕并混音 → out/<id>/final.mp4
-// 场景文件里的 ops 见 references/dsl.md 与 examples/quickstart/scenario.mjs；输出目录在当前工作目录的 out/<id>/
+// 场景文件里的 ops 见 templates/scenario.mjs；输出目录在当前工作目录的 out/<id>/
 import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
@@ -21,7 +21,16 @@ const outDir = path.resolve('out', scen.id)
 // 只清产物，不整体删目录：Chrome profile 有几百个文件，整目录 rm 会被沙箱的
 // 批量删除保护拦下。profile 另外放用户级目录并复用，重录更快。
 fs.mkdirSync(outDir, { recursive: true })
-for (const f of ['raw.webm', 'final.mp4', 'timeline.json', 'timeline.ass', 'meta.json']) {
+// 重录不丢上一版：已有成片先移入 out/<id>/旧版/<时间戳>/，再清理产物
+const finalPath = path.join(outDir, 'final.mp4')
+if (fs.existsSync(finalPath)) {
+  const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)
+  const oldDir = path.join(outDir, '旧版', stamp)
+  fs.mkdirSync(oldDir, { recursive: true })
+  fs.renameSync(finalPath, path.join(oldDir, 'final.mp4'))
+  console.log(`上一版成片 → ${oldDir}/final.mp4`)
+}
+for (const f of ['raw.webm', 'timeline.json', 'timeline.ass', 'meta.json']) {
   fs.rmSync(path.join(outDir, f), { force: true })
 }
 for (const d of ['webm', 'qa']) {
