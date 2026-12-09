@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>设备健康大屏 · Quickstart 示例</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; font-family:"PingFang SC","Microsoft YaHei",sans-serif; }
+  html,body { width:1480px; height:860px; overflow:hidden; background:#f5f7fb; color:#1f2937; }
+  header { height:72px; display:flex; align-items:center; gap:14px; padding:0 36px; background:#fff; border-bottom:1px solid #e5e7eb; }
+  header .dot { width:12px; height:12px; border-radius:50%; background:#0ea5e9; }
+  header h1 { font-size:22px; font-weight:600; }
+  header .tag { font-size:13px; color:#0369a1; background:#e0f2fe; border-radius:20px; padding:4px 12px; }
+  .main { height:788px; overflow-y:auto; padding:28px 36px; }
+  .cards { display:grid; grid-template-columns:repeat(3,1fr); gap:24px; }
+  .card { background:#fff; border:1px solid #e5e7eb; border-radius:14px; padding:24px 28px; }
+  .card .label { font-size:15px; color:#6b7280; }
+  .card .num { font-size:44px; font-weight:700; margin-top:8px; }
+  .card .num small { font-size:18px; font-weight:500; color:#6b7280; margin-left:4px; }
+  .card.good .num { color:#059669; } .card.warn .num { color:#d97706; }
+  section h2 { font-size:18px; margin:30px 0 14px; }
+  table { width:100%; border-collapse:collapse; background:#fff; border-radius:14px; overflow:hidden; border:1px solid #e5e7eb; }
+  th,td { padding:13px 18px; font-size:15px; text-align:left; border-bottom:1px solid #f1f5f9; }
+  th { background:#f8fafc; color:#475569; font-weight:600; }
+  .badge { font-size:13px; border-radius:20px; padding:3px 12px; }
+  .badge.ok { color:#047857; background:#d1fae5; } .badge.watch { color:#b45309; background:#fef3c7; }
+  .score { font-weight:600; }
+  .verdict { margin:34px 0 46px; padding:26px 30px; border-radius:14px; background:#ecfdf5; border:1px solid #a7f3d0; color:#047857; font-size:22px; font-weight:600; }
+</style>
+</head>
+<body>
+<header>
+  <span class="dot"></span>
+  <h1>设备健康管理系统</h1>
+  <span class="tag">Quickstart 示例数据 · 与真实业务无关</span>
+</header>
+<div class="main">
+  <div class="cards">
+    <div class="card good"><div class="label">综合设备效率</div><div class="num">98.6<small>%</small></div></div>
+    <div class="card"><div class="label">在线设备</div><div class="num">42<small>台</small></div></div>
+    <div class="card warn"><div class="label">今日告警</div><div class="num">3<small>条</small></div></div>
+  </div>
+  <section>
+    <h2>关键设备清单</h2>
+    <table>
+      <tr><th>设备</th><th>产线</th><th>状态</th><th>健康分</th><th>最近检测</th></tr>
+      <tr><td>1号压缩机</td><td>A 线</td><td><span class="badge ok">健康</span></td><td class="score">96</td><td>今天 08:15</td></tr>
+      <tr><td>2号压缩机</td><td>A 线</td><td><span class="badge ok">健康</span></td><td class="score">94</td><td>今天 08:20</td></tr>
+      <tr><td>循环水泵 B</td><td>B 线</td><td><span class="badge watch">关注</span></td><td class="score">82</td><td>今天 07:55</td></tr>
+      <tr><td>注塑机 3 号</td><td>C 线</td><td><span class="badge ok">健康</span></td><td class="score">91</td><td>今天 08:32</td></tr>
+      <tr><td>空压机 D-01</td><td>D 线</td><td><span class="badge ok">健康</span></td><td class="score">97</td><td>今天 08:41</td></tr>
+      <tr><td>冷却塔风机</td><td>B 线</td><td><span class="badge watch">关注</span></td><td class="score">85</td><td>今天 08:05</td></tr>
+    </table>
+  </section>
+  <div class="verdict">结论：所有关键设备保持健康运行</div>
+</div>
+</body>
+</html>

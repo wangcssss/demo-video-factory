@@ -1,0 +1,9 @@
+{
+  "name": "demo-video-factory-deps",
+  "private": true,
+  "description": "Runtime dependencies for demo-video-factory pipeline, installed into the user-level deps dir by setup.sh",
+  "dependencies": {
+    "@ffmpeg-installer/ffmpeg": "^1.1.0",
+    "playwright": "^1.65.1"
+  }
+}
