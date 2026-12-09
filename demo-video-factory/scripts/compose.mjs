@@ -6,11 +6,12 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { FF, getDur } from './ff.mjs'
-import { pickSubtitleFont } from './font.mjs'
 
 const dir = process.argv[2]
-if (!dir) { console.error('用法: node compose.mjs out/<id> [voice]'); process.exit(1) }
+if (!dir) { console.error('用法: node compose.mjs out/<id> [voice] [bgm] [bgmVolume]'); process.exit(1) }
 const voice = process.argv[3] || 'zh-CN-YunxiNeural'
+const bgm = process.argv[4] || ''
+const bgmLufs = Number(process.argv[5] || -30)   // 音乐标准化目标响度，比人声低约 12dB
 const tl = JSON.parse(fs.readFileSync(path.join(dir, 'timeline.json'), 'utf8'))
 if (!tl.length) { console.error('timeline.json 无解说句'); process.exit(1) }
 let W = 1480, H = 860
@@ -39,11 +40,14 @@ function ts(sec) {
   const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60
   return `${h}:${String(m).padStart(2, '0')}:${s.toFixed(2).padStart(5, '0')}`
 }
-// 字幕字体按平台回退：不能假设本机有苹方，缺中文字体 = 满屏方块
-const subFont = pickSubtitleFont()
-console.log(`字幕字体: ${subFont.name}（${subFont.why}）`)
-
 const fontSize = Math.round(H / 25.3)
+// 字幕最多几行 → 暗带要多高。写死百分比会在长句上露馅（3 行字幕盖到画面内容）
+const perLineGuess = Math.max(16, Math.round(W / 43))
+const maxLines = Math.max(...tl.map(e => Math.ceil([...e.text].length / perLineGuess)))
+const barH = Math.min(
+  Math.round(H * 0.32),
+  Math.max(Math.round(H * 0.13), Math.round(maxLines * fontSize * 1.28 + 56))
+)
 const header = `[Script Info]
 ScriptType: v4.00+
 PlayResX: ${W}
@@ -51,7 +55,7 @@ PlayResY: ${H}
 WrapStyle: 0
 [V4 Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Sub,${subFont.name},${fontSize},&H00FFFFFF,&H00FFFFFF,&H00101010,&H80000000,-1,0,0,0,100,100,0,0,1,2,1,2,40,40,42,1
+Style: Sub,PingFang SC,${fontSize},&H00FFFFFF,&H00FFFFFF,&H00101010,&H80000000,-1,0,0,0,100,100,0,0,1,2,1,2,40,40,42,1
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 `
@@ -66,16 +70,36 @@ fs.writeFileSync(assPath, header + body)
 const final = path.join(dir, 'final.mp4')
 const args = ['-y', '-i', path.join(dir, 'raw.webm')]
 for (let i = 0; i < tl.length; i++) args.push('-i', path.join(dir, `s${i}.mp3`))
+const bgmIdx = tl.length + 1
+if (bgm) args.push('-stream_loop', '-1', '-i', bgm)
+
 const fc = []
 for (let i = 0; i < tl.length; i++) {
   const ms = Math.round(tl[i].t0 * 1000)
   fc.push(`[${i + 1}:a]adelay=${ms}|${ms}[a${i}]`)
 }
 const mixIn = tl.map((_, i) => `[a${i}]`).join('')
-fc.push(`${mixIn}amix=inputs=${tl.length}:duration=longest:dropout_transition=0,alimiter=limit=0.9[aout]`)
+fc.push(`${mixIn}amix=inputs=${tl.length}:duration=longest:dropout_transition=0[voice]`)
+
+if (bgm) {
+  // 背景音乐：循环到视频长度 → 压到极低 → 首尾淡入淡出 → 人声出现时自动让位（ducking）
+  const dur = getDur(path.join(dir, 'raw.webm')) || 60
+  const fadeOutAt = Math.max(0, dur - 2.5)
+  fc.push('[voice]asplit=2[vm][vk]')
+  fc.push(
+    `[${bgmIdx}:a]loudnorm=I=${bgmLufs}:TP=-3:LRA=11,` +
+    `aresample=24000,aformat=sample_fmts=fltp:channel_layouts=mono,` +
+    `afade=t=in:st=0:d=1.5,afade=t=out:st=${fadeOutAt.toFixed(2)}:d=2.5[bgmv]`
+  )
+  fc.push('[bgmv][vk]sidechaincompress=threshold=0.08:ratio=4:attack=20:release=350[bgmd]')
+  fc.push('[vm][bgmd]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.9[aout]')
+  console.log(`背景音乐：${path.basename(bgm)}  标准化 ${bgmLufs} LUFS  人声出现时自动让位`)
+} else {
+  fc.push('[voice]alimiter=limit=0.9[aout]')
+}
 args.push(
   '-filter_complex', fc.join(';'),
-  '-vf', `ass=${assPath.replace(/([\\:,])/g, '\\$1')}`,
+  '-vf', `drawbox=x=0:y=ih-${barH}:w=iw:h=${barH}:color=black@0.32:t=fill,ass=${assPath.replace(/([\\:,])/g, '\\$1')}`,
   '-map', '0:v', '-map', '[aout]',
   '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-r', '30',
   '-c:a', 'aac', '-b:a', '160k',

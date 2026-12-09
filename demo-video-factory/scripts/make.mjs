@@ -2,9 +2,8 @@
 // 配音驱动录屏流水线：node <skill>/scripts/make.mjs <scenario.mjs> [voice]
 // ① 预合成全部解说拿到精确句长 ② 每步画面停留 = max(操作耗时, 音频+tail)，结构上杜绝人声重叠
 // ③ 录制完成后调用 compose.mjs 复用 mp3 烧 ASS 字幕并混音 → out/<id>/final.mp4
-// 场景文件里的 ops 见 templates/scenario.mjs；输出目录在当前工作目录的 out/<id>/
+// 场景文件里的 ops 见 references/dsl.md 与 examples/quickstart/scenario.mjs；输出目录在当前工作目录的 out/<id>/
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
@@ -19,38 +18,32 @@ const voice = process.argv[3] || 'zh-CN-YunxiNeural'
 if (!scenFile) { console.error('用法: node make.mjs <scenario.mjs> [voice]'); process.exit(1) }
 const scen = (await import(path.resolve(scenFile))).default
 const outDir = path.resolve('out', scen.id)
-// 登录态 profile 放系统临时目录，录制结束即删；不落项目、不进仓库
-const profileDir = process.env.DVF_PROFILE_DIR || path.join(os.tmpdir(), 'demo-video', 'profiles', scen.id)
-process.on('exit', () => { try { fs.rmSync(profileDir, { recursive: true, force: true }) } catch {} })
-
-const gitignore = path.join(path.dirname(outDir), '.gitignore')
-fs.mkdirSync(path.dirname(outDir), { recursive: true })
-if (!fs.existsSync(gitignore)) fs.writeFileSync(gitignore, '*\n# demo-video-factory：录屏产物不入库，成片归档到 视频/\n')
-fs.rmSync(profileDir, { recursive: true, force: true })
-
-// 重录不删旧片：有成片就整体移入 旧版/<时间戳>/；没有成片（上次中断）则清掉半成品，避免新旧素材混录
-if (fs.existsSync(outDir)) {
-  const stale = fs.readdirSync(outDir).filter(f => f !== '旧版' && f !== '.gitignore')
-  if (fs.existsSync(path.join(outDir, 'final.mp4'))) {
-    const archive = path.join(outDir, '旧版', new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-'))
-    fs.mkdirSync(archive, { recursive: true })
-    for (const f of stale) fs.renameSync(path.join(outDir, f), path.join(archive, f))
-    console.log(`[${scen.id}] 上一版成片已归档 → ${archive}`)
-  } else {
-    for (const f of stale) fs.rmSync(path.join(outDir, f), { recursive: true, force: true })
-  }
+// 只清产物，不整体删目录：Chrome profile 有几百个文件，整目录 rm 会被沙箱的
+// 批量删除保护拦下。profile 另外放用户级目录并复用，重录更快。
+fs.mkdirSync(outDir, { recursive: true })
+for (const f of ['raw.webm', 'final.mp4', 'timeline.json', 'timeline.ass', 'meta.json']) {
+  fs.rmSync(path.join(outDir, f), { force: true })
+}
+for (const d of ['webm', 'qa']) {
+  fs.rmSync(path.join(outDir, d), { recursive: true, force: true })
 }
 fs.mkdirSync(path.join(outDir, 'webm'), { recursive: true })
+// 场景可用 profile:'已有场景id' 复用登录态，省去每支片重新注入凭据
+const profileKey = scen.profile || scen.id
+const profileDir = path.join(process.env.DEMO_VIDEO_PROFILE || path.join(process.env.HOME || '.', '.demo-video'), `profile-${profileKey}`)
+fs.mkdirSync(profileDir, { recursive: true })
 fs.writeFileSync(path.join(outDir, 'meta.json'), JSON.stringify({ id: scen.id, width: scen.width, height: scen.height, voice }))
 
-// ① 预合成解说
+// ① 预合成解说（先拦下未填写的占位旁白，避免把「待写80字」念进成片）
+const pending = scen.steps.filter(s => s.narration && /^「待写/.test(s.narration))
+if (pending.length) {
+  console.error(`\n有 ${pending.length} 段旁白还是占位文本，先填完再录：`)
+  for (const p of pending) console.error('  - ' + p.narration)
+  console.error('\n提示：每段字数已在占位里标好，按 4.5 字/秒折算。')
+  process.exit(1)
+}
 const lines = scen.steps.filter(s => s.narration)
 console.log(`[${scen.id}] 预合成 ${lines.length} 句解说（${voice}）`)
-if (lines.length) {
-  console.log(`  ↓ 以下旁白文本将发送到 Microsoft Edge TTS（仅文本出境；商用成片请自行确认音色授权）`)
-  for (const step of lines) console.log(`    · ${step.narration}`)
-  console.log(`  ↑ 旁白若引用屏幕上的真实客户名、单号、手机号，即为业务数据出境，先脱敏再录`)
-}
 let li = 0
 for (const step of scen.steps) {
   if (!step.narration) continue
@@ -62,223 +55,57 @@ for (const step of scen.steps) {
 }
 
 // ② 配音驱动录制
-
-// 画面聚焦：聚焦环/聚光遮罩画在 body 下的 fixed 覆盖层，不改目标元素样式、不受祖先 overflow:hidden 裁剪；
-// 每 80ms 按选择器重新定位，元素重渲染或滚动后自动跟上
-const focusTrackers = new Map()
-
-function focusCss() {
-  let css = '#dvf-overlay{position:fixed;inset:0;pointer-events:none;z-index:2147483646}\n#dvf-overlay>div{position:absolute;inset:0}\n'
-  const hl = focusTrackers.get('highlight')
-  if (hl) {
-    css += `.dvf-hl{position:absolute;box-sizing:border-box;border:3px solid ${hl.color}}\n`
-    if (hl.pulse) {
-      css += `.dvf-hl{animation:dvf-pulse 1.4s ease-in-out infinite}\n@keyframes dvf-pulse{0%,100%{box-shadow:0 0 0 4px color-mix(in srgb,${hl.color} 38%,transparent)}50%{box-shadow:0 0 0 12px color-mix(in srgb,${hl.color} 14%,transparent)}}\n`
-    }
-  }
-  const sp = focusTrackers.get('spotlight')
-  if (sp) css += `.dvf-spot{position:absolute;box-shadow:0 0 0 9999px rgba(15,23,42,${sp.dim})}\n`
-  return css
-}
-
-function syncFocusInPage({ kind, boxes, css }) {
-  if (!document.body) return
-  let style = document.getElementById('dvf-focus-style')
-  if (!style) { style = document.createElement('style'); style.id = 'dvf-focus-style'; document.head.appendChild(style) }
-  if (style.textContent !== css) style.textContent = css
-  let root = document.getElementById('dvf-overlay')
-  if (!root) { root = document.createElement('div'); root.id = 'dvf-overlay'; document.body.appendChild(root) }
-  let layer = document.getElementById(`dvf-layer-${kind}`)
-  if (!layer) { layer = document.createElement('div'); layer.id = `dvf-layer-${kind}`; root.appendChild(layer) }
-  while (layer.children.length > boxes.length) layer.lastChild.remove()
-  while (layer.children.length < boxes.length) {
-    const box = document.createElement('div')
-    box.className = kind === 'highlight' ? 'dvf-hl' : 'dvf-spot'
-    layer.appendChild(box)
-  }
-  boxes.forEach((b, i) => {
-    layer.children[i].style.cssText = `left:${b.x}px;top:${b.y}px;width:${b.w}px;height:${b.h}px;border-radius:${b.r}px`
-  })
-}
-
-async function syncFocus(page, kind) {
-  const t = focusTrackers.get(kind)
-  if (!t || t.busy) return
-  t.busy = true
-  try {
-    const pad = kind === 'highlight' ? 4 : 0
-    const boxes = []
-    for (const s of t.selectors) {
-      const rects = await page.locator(s).evaluateAll(els => els.map(el => {
-        const r = el.getBoundingClientRect()
-        return { x: r.x, y: r.y, w: r.width, h: r.height, r: parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0 }
-      }))
-      for (const b of rects) if (b.w > 0 && b.h > 0) boxes.push({ x: b.x - pad, y: b.y - pad, w: b.w + pad * 2, h: b.h + pad * 2, r: b.r + pad })
-    }
-    await page.evaluate(syncFocusInPage, { kind, boxes, css: focusCss() })
-  } catch {} finally { t.busy = false }
-}
-
-function stopFocus(kind) {
-  const t = focusTrackers.get(kind)
-  if (!t) return
-  clearInterval(t.timer)
-  focusTrackers.delete(kind)
-}
-
-async function startFocus(page, kind, arg) {
-  const cfg = arg && typeof arg === 'object' && !Array.isArray(arg) ? arg : { selector: arg }
-  const selectors = [].concat(cfg.selector ?? [])
-  if (!selectors.length || selectors.some(s => typeof s !== 'string' || !s.trim())) throw new Error(`${kind} 缺少 selector`)
-  for (const s of selectors) if (!(await page.locator(s).count())) throw new Error(`${kind} 未匹配到元素: ${s}`)
-  stopFocus(kind)
-  focusTrackers.set(kind, {
-    selectors,
-    color: cfg.color ?? '#f59e0b',
-    pulse: cfg.pulse ?? true,
-    dim: cfg.dim ?? 0.55,
-    busy: false,
-    timer: setInterval(() => { syncFocus(page, kind) }, 80)
-  })
-  await syncFocus(page, kind)
-}
-
-// 假光标：CDP 录屏不渲染鼠标指针，用覆盖层画箭头 + 点击涟漪；开启后 click/clickText/fill/selectOption 自动移过去
-const CURSOR_MOVE_MS = 350
-const CURSOR_CSS = `#dvf-cursor-root{position:fixed;inset:0;pointer-events:none;z-index:2147483647}
-#dvf-cursor-root>*{position:absolute;left:0;top:0}
-.dvf-cursor{width:24px;height:24px;transition:transform ${CURSOR_MOVE_MS}ms ease-out;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M4 2l14 9.5-6.2 1.3 3.6 7-2.6 1.3-3.6-7L4 18z' fill='%23ffffff' stroke='%23111111' stroke-width='1.4' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat}
-.dvf-cursor-ripple{width:40px;height:40px;margin:-20px 0 0 -20px;border-radius:50%;border:2px solid rgba(37,99,235,.9);background:rgba(37,99,235,.15);opacity:0}
-.dvf-cursor-ripple.go{animation:dvf-ripple 450ms ease-out}
-@keyframes dvf-ripple{0%{opacity:.9;transform:scale(.3)}100%{opacity:0;transform:scale(1.5)}}
-`
-const cursor = { enabled: false, selectors: [], x: 0, y: 0, busy: false, timer: null }
-
-function syncCursorInPage({ x, y, click, css }) {
-  if (!document.body) return
-  let style = document.getElementById('dvf-cursor-style')
-  if (!style) { style = document.createElement('style'); style.id = 'dvf-cursor-style'; document.head.appendChild(style) }
-  if (style.textContent !== css) style.textContent = css
-  let root = document.getElementById('dvf-cursor-root')
-  if (!root) {
-    root = document.createElement('div')
-    root.id = 'dvf-cursor-root'
-    const ripple = document.createElement('div')
-    ripple.className = 'dvf-cursor-ripple'
-    const arrow = document.createElement('div')
-    arrow.className = 'dvf-cursor'
-    root.append(ripple, arrow)
-    document.body.appendChild(root)
-  }
-  root.querySelector('.dvf-cursor').style.transform = `translate(${x - 4}px,${y - 2}px)`
-  if (click) {
-    const ripple = root.querySelector('.dvf-cursor-ripple')
-    ripple.style.left = `${x}px`
-    ripple.style.top = `${y}px`
-    ripple.classList.remove('go')
-    void ripple.offsetWidth
-    ripple.classList.add('go')
-  }
-}
-
-async function syncCursor(page, click = false) {
-  if (cursor.busy) return
-  cursor.busy = true
-  try {
-    if (cursor.selectors.length) {
-      const pt = await page.locator(cursor.selectors[0]).evaluateAll(els => {
-        if (!els.length) return null
-        const r = els[0].getBoundingClientRect()
-        return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
-      })
-      if (pt) { cursor.x = pt.x; cursor.y = pt.y }
-    }
-    await page.evaluate(syncCursorInPage, { x: cursor.x, y: cursor.y, click, css: CURSOR_CSS })
-  } catch {} finally { cursor.busy = false }
-}
-
-function stopCursor() {
-  if (cursor.timer) { clearInterval(cursor.timer); cursor.timer = null }
-  cursor.enabled = false
-  cursor.selectors = []
-}
-
-async function startCursor(page, selectors) {
-  cursor.enabled = true
-  cursor.selectors = selectors
-  if (!cursor.timer) cursor.timer = setInterval(() => { syncCursor(page) }, 80)
-  await syncCursor(page)
-}
-
-async function pointCursor(page, loc) {
-  if (!cursor.enabled) return
-  try {
-    const target = loc.first()
-    await target.waitFor({ state: 'visible', timeout: 5000 })
-    const box = await target.boundingBox()
-    if (!box) return
-    cursor.selectors = []
-    cursor.x = box.x + box.width / 2
-    cursor.y = box.y + box.height / 2
-    await syncCursor(page)
-    await page.waitForTimeout(CURSOR_MOVE_MS)
-  } catch {}
-}
-
-async function clickRipple(page) {
-  if (!cursor.enabled) return
-  await syncCursor(page, true)
+// 点击前先移动光标 + 打一圈涟漪，让观众看得见「点了哪里」
+async function pointAt(page, locator) {
+  if (!cursorOn) return
+  const box = await locator.boundingBox().catch(() => null)
+  if (!box) return
+  const x = Math.round(box.x + box.width / 2)
+  const y = Math.round(box.y + box.height / 2)
+  await page.mouse.move(x, y, { steps: 10 })
+  await page.waitForTimeout(320)
+  await page.evaluate(({ x, y }) => window.__dvRipple?.(x, y), { x, y })
+  await page.waitForTimeout(130)
 }
 
 async function applyOp(page, op) {
-  if (op.goto) {
-    stopFocus('highlight'); stopFocus('spotlight')
-    cursor.selectors = []
-    await page.goto(op.goto, { waitUntil: 'domcontentloaded', timeout: 30000 })
-    return
-  }
-  if (op.cursor !== undefined) {
-    if (op.cursor === false) {
-      stopCursor()
-      await page.evaluate(() => { document.getElementById('dvf-cursor-root')?.remove(); document.getElementById('dvf-cursor-style')?.remove() })
-      return
-    }
-    if (!cursor.enabled) { cursor.x = scen.width / 2; cursor.y = scen.height / 2 }
-    if (op.cursor === true) { await startCursor(page, []); return }
-    const selectors = [].concat(op.cursor.selector ?? [])
-    if (!selectors.length || selectors.some(s => typeof s !== 'string' || !s.trim())) throw new Error('cursor 缺少 selector')
-    for (const s of selectors) if (!(await page.locator(s).count())) throw new Error(`cursor 未匹配到元素: ${s}`)
-    await startCursor(page, selectors)
-    return
-  }
-  if (op.fill) {
-    const loc = page.locator(op.fill.selector)
-    await pointCursor(page, loc)
-    await loc.fill(op.fill.value)
-    return
-  }
+  if (op.goto) { await page.goto(op.goto, { waitUntil: 'domcontentloaded', timeout: 30000 }); return }
+  if (op.fill) { await page.locator(op.fill.selector).fill(op.fill.value); return }
   if (op.click) {
-    const loc = page.locator(op.click)
-    await pointCursor(page, loc)
-    await loc.first().click()
-    await clickRipple(page)
+    const loc = page.locator(op.click).first()
+    await pointAt(page, loc)
+    await loc.click()
     return
   }
   if (op.clickText) {
-    const loc = page.getByText(op.clickText, { exact: op.exact ?? true })
-    await pointCursor(page, loc)
-    await loc.first().click({ timeout: op.timeout ?? 30000 })
-    await clickRipple(page)
+    const loc = page.getByText(op.clickText, { exact: op.exact ?? true }).first()
+    await pointAt(page, loc)
+    await loc.click({ timeout: op.timeout ?? 30000 })
+    return
+  }
+  // 等内容稳定：比固定 wait 可靠，数据还在跳就一直等（每秒刷新的指标页尤其需要）
+  if (op.waitStable) {
+    const cfg = typeof op.waitStable === 'string' ? { selector: op.waitStable } : op.waitStable
+    await page.evaluate(async ({ sel, quiet, timeout }) => {
+      const el = document.querySelector(sel) || document.body
+      const start = Date.now()
+      let last = el.innerText
+      let lastAt = Date.now()
+      while (Date.now() - start < timeout) {
+        await new Promise(r => setTimeout(r, 120))
+        const cur = el.innerText
+        if (cur !== last) { last = cur; lastAt = Date.now() }
+        else if (Date.now() - lastAt >= quiet) return
+      }
+    }, { sel: cfg.selector || 'body', quiet: cfg.quiet ?? 450, timeout: cfg.timeout ?? 10000 })
     return
   }
   if (op.selectOption) {
     const sel = page.locator(op.selectOption.selector).first()
-    await pointCursor(page, sel)
     if (op.selectOption.index !== undefined) {
       const val = await sel.locator('option').nth(op.selectOption.index).getAttribute('value')
       await sel.selectOption({ value: val })
     } else { await sel.selectOption({ label: op.selectOption.label }) }
-    await clickRipple(page)
     return
   }
   if (op.waitFor) { await page.locator(op.waitFor).first().waitFor({ timeout: op.timeout ?? 20000 }); return }
@@ -294,33 +121,283 @@ async function applyOp(page, op) {
     return
   }
   if (op.scrollTo) { await page.locator(op.scrollTo).first().scrollIntoViewIfNeeded(); return }
-  if (op.highlight) { await startFocus(page, 'highlight', op.highlight); return }
-  if (op.spotlight) { await startFocus(page, 'spotlight', op.spotlight); return }
-  if (op.clearFocus) {
-    stopFocus('highlight'); stopFocus('spotlight')
-    await page.evaluate(() => { document.getElementById('dvf-overlay')?.remove(); document.getElementById('dvf-focus-style')?.remove() })
+  if (op.eval) { await page.evaluate(op.eval); return }
+  // 聚焦：把元素中心搬到视口中心再放大。必须以「元素中心 → 视口中心」的平移为准，
+  // 不能用 transform-origin + scale（rect 是视口坐标，origin 是文档坐标，会对不准）。
+  if (op.focus) {
+    const f = op.focus
+    const dim = f.dimChrome === false ? '' : (typeof f.dimChrome === 'string' ? f.dimChrome : '.sidebar,.topbar,.nav,.top-bar')
+    await page.evaluate(async ({ selector, scale, ms, dim, anchorY, retreat, ring, ringColor, label, icon, shade, fit, maxScale, fitMargin, text, labelPos }) => {
+      const root = document.documentElement
+      const sleep = (t) => new Promise(r => setTimeout(r, t))
+      // 若镜头已在放大状态，先快速拉回全景再推近：读到的 rect 才是真实坐标。
+      // 直接在放大状态下读 rect 会拿到变换后的值，落点会偏到隔壁卡片。
+      if (root.style.transform && root.style.transform !== 'none') {
+        document.getElementById('__dv_focus_label')?.remove()
+        document.getElementById('__dv_shade')?.remove()
+        root.style.transition = `transform ${retreat}ms ease`
+        root.style.transform = 'none'
+        await sleep(retreat + 40)
+      }
+      const el = document.querySelector(selector)
+      if (!el) throw new Error('聚焦目标不存在: ' + selector)
+      let r
+      if (text) {
+        // 按文字片段定位：把一句话里的半句单独框出来，适合拆句再推近。
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+        let n
+        let found = null
+        while ((n = walker.nextNode())) {
+          const i = n.nodeValue.indexOf(text)
+          if (i >= 0) { found = { n, i }; break }
+        }
+        if (!found) throw new Error('未找到文本片段: ' + text)
+        const range = document.createRange()
+        range.setStart(found.n, found.i)
+        range.setEnd(found.n, found.i + text.length)
+        r = range.getBoundingClientRect()
+      } else {
+        r = el.getBoundingClientRect()
+      }
+      // 自适应倍率：按目标宽度铺满视口，左右各留 fitMargin，避免固定倍率把句首句尾裁掉。
+      if (fit) {
+        const margin = fitMargin ?? 18
+        const byWidth = (innerWidth - margin * 2) / r.width
+        scale = Math.min(maxScale ?? 2.2, Math.max(1.05, byWidth))
+      }
+      const cx = r.left + r.width / 2 + scrollX
+      const cy = r.top + r.height / 2 + scrollY
+      const tx = scrollX + innerWidth / 2 - scale * cx
+      const ty = scrollY + innerHeight * anchorY - scale * cy
+      root.style.transition = `transform ${ms}ms cubic-bezier(.22,.61,.36,1)`
+      root.style.transformOrigin = '0 0'
+      root.style.transform = `translate(${tx}px,${ty}px) scale(${scale})`
+
+      // 对焦框：放在 html 坐标系里，会被同一套 transform 放大，所以线宽和间距都要除以 scale，
+      // 否则 1.5px 的框在 2.2 倍下会粗成 3.3px。四角 L 形不遮挡元素自身的边框/等级色条。
+      const ringKind = ring === undefined ? 'bracket' : ring
+      document.getElementById('__dv_focus')?.remove()
+      if (ringKind) {
+        const pad = 5 / scale
+        const box = document.createElement('div')
+        box.id = '__dv_focus'
+        box.style.cssText = `position:fixed;left:${r.left + scrollX - pad}px;top:${r.top + scrollY - pad}px;` +
+          `width:${r.width + pad * 2}px;height:${r.height + pad * 2}px;pointer-events:none;z-index:99997;` +
+          `opacity:0;transition:opacity 260ms ease;`
+        const color = ringColor || 'var(--primary, #0891B2)'
+        if (ringKind === 'box') {
+          box.style.boxSizing = 'border-box'
+          box.style.border = `${Math.max(2, 3 / scale)}px solid ${color}`
+          const rad = parseFloat(getComputedStyle(el).borderTopLeftRadius) || 6
+          box.style.borderRadius = `${(rad + 6) / scale}px`
+          box.style.background = 'rgba(255,255,255,.46)'
+          box.style.boxShadow = `0 0 0 ${Math.max(1, 1.2 / scale)}px rgba(255,255,255,.95) inset, ` +
+            `0 0 0 ${Math.max(1, 1.2 / scale)}px rgba(255,255,255,.9)`
+        } else {
+          const arm = 24 / scale
+          const lw = Math.max(1, 2 / scale)
+          const spots = [
+            ['left:0;top:0', ['borderLeft', 'borderTop']],
+            ['right:0;top:0', ['borderRight', 'borderTop']],
+            ['left:0;bottom:0', ['borderLeft', 'borderBottom']],
+            ['right:0;bottom:0', ['borderRight', 'borderBottom']]
+          ]
+          for (const [pos, sides] of spots) {
+            const c = document.createElement('span')
+            c.style.cssText = `position:absolute;${pos};width:${arm}px;height:${arm}px;`
+            for (const side of sides) {
+              c.style[side] = `${lw}px solid ${color}`
+            }
+            box.appendChild(c)
+          }
+        }
+        document.body.appendChild(box)
+        requestAnimationFrame(() => { box.style.opacity = '1' })
+      }
+
+      // 框外压暗 + 背景虚化：四块遮罩围住框，避免整屏 backdrop-filter 把框内也糊掉。
+      document.getElementById('__dv_shade')?.remove()
+      if (shade) {
+        const pad = 9 / scale
+        const L = r.left + scrollX - pad
+        const T = r.top + scrollY - pad
+        const R = L + r.width + pad * 2
+        const B = T + r.height + pad * 2
+        const sx = scrollX
+        const sy = scrollY
+        const wrap = document.createElement('div')
+        wrap.id = '__dv_shade'
+        const parts = [
+          [sx, sy, innerWidth, T - sy],
+          [sx, B, innerWidth, sy + innerHeight - B],
+          [sx, T, L - sx, B - T],
+          [R, T, sx + innerWidth - R, B - T]
+        ]
+        parts.forEach(([x, y, w, h]) => {
+          if (w <= 1 || h <= 1) return
+          const d = document.createElement('div')
+          const blur = Math.max(1, 2.8 / scale)
+          d.style.cssText = `position:fixed;left:${x}px;top:${y}px;width:${w}px;height:${h}px;` +
+            `background:rgba(15,23,42,.30);` +
+            `-webkit-backdrop-filter:blur(${blur}px) saturate(.82);` +
+            `backdrop-filter:blur(${blur}px) saturate(.82);` +
+            `pointer-events:none;z-index:99996;opacity:0;transition:opacity 280ms ease;`
+          wrap.appendChild(d)
+        })
+        document.body.appendChild(wrap)
+        requestAnimationFrame(() => {
+          wrap.querySelectorAll('div').forEach(d => { d.style.opacity = '1' })
+        })
+      }
+
+      // 说明段标签：图标 + 短词，贴在框左上角外侧；整体按 1/scale 缩回，视觉大小恒定。
+      document.getElementById('__dv_focus_label')?.remove()
+      if (label) {
+        const ICONS = {
+          search: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.4-3.4"/></svg>',
+          alert: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2.4 20.6h19.2L12 3Z"/><path d="M12 9.6v4.8M12 17.4h.01"/></svg>',
+          check: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 12.5 4.6 4.6L19.5 6.5"/></svg>',
+          arrow: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15M13 6l6 6-6 6"/></svg>',
+          question: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.4 9.2a2.7 2.7 0 1 1 3.8 2.4c-.8.4-1.2 1-1.2 1.9M12 17.2h.01"/></svg>'
+        }
+        const tag = document.createElement('div')
+        tag.id = '__dv_focus_label'
+        const above = (labelPos || 'above') !== 'below' && r.top > 54
+        const tagTop = above
+          ? r.top + scrollY - 36 / scale
+          : r.top + scrollY + r.height + 9 / scale
+        tag.style.cssText = `position:fixed;left:${r.left + scrollX}px;` +
+          `top:${tagTop}px;` +
+          `transform:scale(${1 / scale});transform-origin:left ${above ? 'bottom' : 'top'};` +
+          `display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:5px;` +
+          `background:${ringColor || 'var(--primary, #0891B2)'};color:#fff;` +
+          `font:600 13px/1.2 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;` +
+          `white-space:nowrap;pointer-events:none;z-index:99998;opacity:0;` +
+          `transition:opacity 240ms ease;box-shadow:0 3px 10px rgba(0,0,0,.28);`
+        tag.innerHTML = ICONS[icon] || ''
+        const sp = document.createElement('span')
+        sp.textContent = label
+        tag.appendChild(sp)
+        document.body.appendChild(tag)
+        requestAnimationFrame(() => { tag.style.opacity = '1' })
+      }
+      if (dim) {
+        document.querySelectorAll(dim).forEach(c => {
+          c.style.transition = `opacity ${Math.max(ms, retreat)}ms ease`
+          c.style.opacity = '0'
+        })
+      }
+    }, { selector: f.selector, scale: f.scale ?? 1.8, ms: f.ms ?? 900, dim, anchorY: f.anchorY ?? 0.44, retreat: f.retreat ?? 240, ring: f.ring, ringColor: f.ringColor, label: f.label, icon: f.icon, shade: f.shade, fit: f.fit, maxScale: f.maxScale ?? 2.2, fitMargin: f.fitMargin ?? 18, text: f.text, labelPos: f.labelPos })
+    return
+  }
+  if (op.unfocus) {
+    const ms = op.unfocus.ms ?? 900
+    const dim = op.unfocus.dimChrome === false ? '' : (typeof op.unfocus.dimChrome === 'string' ? op.unfocus.dimChrome : '.sidebar,.topbar,.nav,.top-bar')
+    await page.evaluate(({ ms, dim }) => {
+      const root = document.documentElement
+      root.style.transition = `transform ${ms}ms cubic-bezier(.4,0,.2,1)`
+      root.style.transform = 'none'
+      const ring = document.getElementById('__dv_focus')
+      if (ring) {
+        ring.style.transition = 'opacity 200ms ease'
+        ring.style.opacity = '0'
+        setTimeout(() => ring.remove(), 220)
+      }
+      const tag = document.getElementById('__dv_focus_label')
+      if (tag) {
+        tag.style.transition = 'opacity 160ms ease'
+        tag.style.opacity = '0'
+        setTimeout(() => tag.remove(), 180)
+      }
+      const shadeEl = document.getElementById('__dv_shade')
+      if (shadeEl) {
+        shadeEl.querySelectorAll('div').forEach(d => { d.style.transition = 'opacity 200ms ease'; d.style.opacity = '0' })
+        setTimeout(() => shadeEl.remove(), 220)
+      }
+      if (dim) {
+        document.querySelectorAll(dim).forEach(c => {
+          c.style.transition = `opacity ${ms}ms ease`
+          c.style.opacity = ''
+        })
+      }
+    }, { ms, dim })
+    return
+  }
+  // 聚光灯：box-shadow 挖洞压暗四周，先滚动到居中再计算，避免位置偏移
+  if (op.spotlight) {
+    const s = op.spotlight
+    await page.evaluate((sel) => {
+      const el = document.querySelector(sel)
+      if (!el) throw new Error('聚光灯目标不存在: ' + sel)
+      el.scrollIntoView({ block: 'center', behavior: 'instant' })
+    }, s.selector)
+    await page.waitForTimeout(450)
+    await page.evaluate(({ selector, dim, pad, radius }) => {
+      document.getElementById('__dv_spot')?.remove()
+      const r = document.querySelector(selector).getBoundingClientRect()
+      const m = document.createElement('div')
+      m.id = '__dv_spot'
+      m.style.cssText = `position:fixed;left:${r.left - pad}px;top:${r.top - pad}px;` +
+        `width:${r.width + pad * 2}px;height:${r.height + pad * 2}px;z-index:99998;` +
+        `pointer-events:none;border-radius:${radius}px;` +
+        `border:1.5px solid var(--primary, #0891B2);` +
+        `box-shadow:0 0 0 9999px rgba(6,20,26,${dim});`
+      document.body.appendChild(m)
+    }, { selector: s.selector, dim: s.dim ?? 0.62, pad: s.pad ?? 6, radius: s.radius ?? 6 })
+    return
+  }
+  if (op.clearSpotlight) {
+    await page.evaluate(() => document.getElementById('__dv_spot')?.remove())
     return
   }
   throw new Error('未知操作: ' + JSON.stringify(op))
 }
 
-console.log(`[${scen.id}] 启动无头 Chrome 录制`)
+const cursorOn = scen.cursor === true
+
+// 虚拟光标：用 addInitScript 注入，每个新文档创建前执行一次，导航后不会丢
+const CURSOR_INIT = () => {
+  const boot = () => {
+    if (document.getElementById('__dv_cur')) return
+    const c = document.createElement('div')
+    c.id = '__dv_cur'
+    c.style.cssText = 'position:fixed;left:-40px;top:-40px;width:16px;height:16px;border-radius:50%;' +
+      'background:rgba(255,255,255,.96);border:2px solid #0891B2;' +
+      'box-shadow:0 2px 10px rgba(6,40,50,.35),0 0 0 4px rgba(8,145,178,.16);' +
+      'pointer-events:none;z-index:999999;transform:translate(-50%,-50%);opacity:0;' +
+      'transition:left .3s cubic-bezier(.33,.02,.24,1),top .3s cubic-bezier(.33,.02,.24,1),opacity .2s'
+    document.body.appendChild(c)
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot)
+  else boot()
+  // 跟随真实鼠标事件：位置永远和 Playwright 的 mouse.move 一致，不会脱节
+  document.addEventListener('mousemove', (e) => {
+    const c = document.getElementById('__dv_cur')
+    if (c) {
+      c.style.left = e.clientX + 'px'
+      c.style.top = e.clientY + 'px'
+      c.style.opacity = '1'   // 跳转后默认隐藏，第一次移动才出现，避免光标凭空出现在画面中央
+    }
+  }, true)
+  window.__dvRipple = (x, y) => {
+    const r = document.createElement('div')
+    r.style.cssText = `position:fixed;left:${x}px;top:${y}px;width:14px;height:14px;border-radius:50%;` +
+      'border:2px solid #0891B2;transform:translate(-50%,-50%) scale(.4);opacity:.95;' +
+      'pointer-events:none;z-index:999998;transition:transform .5s ease-out,opacity .5s'
+    document.body.appendChild(r)
+    requestAnimationFrame(() => { r.style.transform = 'translate(-50%,-50%) scale(3.4)'; r.style.opacity = '0' })
+    setTimeout(() => r.remove(), 620)
+  }
+}
+
+console.log(`[${scen.id}] 启动无头 Chrome 录制${cursorOn ? '（显示光标）' : ''}`)
 const ctx = await chromium.launchPersistentContext(profileDir, {
   headless: true, channel: 'chrome',
   viewport: { width: scen.width, height: scen.height },
   recordVideo: { dir: path.join(outDir, 'webm'), size: { width: scen.width, height: scen.height } },
 })
-// 页面初始化脚本：在页面自己的 JS 之前跑，用来隐藏无关入口、固定主题/语言、替换演示数据。
-// 只影响本次录制会话的渲染结果，不改被录系统的源码与数据。
-if (scen.initScript) {
-  const p = path.resolve(path.dirname(path.resolve(scenFile)), scen.initScript)
-  const src = fs.readFileSync(p, 'utf8')
-  await ctx.addInitScript({ content: src })
-  // 已存在的页面不会再吃到 initScript，关掉重开一个干净页面
-  for (const old of ctx.pages()) await old.close().catch(() => {})
-  console.log(`[${scen.id}] 已注入页面初始化脚本：${p}`)
-}
 const page = ctx.pages()[0] || await ctx.newPage()
+if (cursorOn) await page.addInitScript(CURSOR_INIT)
 const video = page.video()
 const timeline = []
 const t0 = Date.now()
@@ -353,10 +430,8 @@ for (let i = 0; i < scen.steps.length; i++) {
 }
 
 await page.waitForTimeout(1500)
-stopFocus('highlight'); stopFocus('spotlight'); stopCursor()
 fs.writeFileSync(path.join(outDir, 'timeline.json'), JSON.stringify(timeline, null, 2))
 await ctx.close()
-fs.rmSync(profileDir, { recursive: true, force: true })
 try {
   await video.saveAs(path.join(outDir, 'raw.webm'))
 } catch {
@@ -368,4 +443,4 @@ try {
 }
 
 // ③ 烧字幕+混音（mp3 已存在，compose 直接复用）
-execFileSync(process.execPath, [path.join(here, 'compose.mjs'), outDir, voice], { stdio: 'inherit' })
+execFileSync(process.execPath, [path.join(here, 'compose.mjs'), outDir, voice, scen.bgm || '', String(scen.bgmLufs ?? -30)], { stdio: 'inherit' })

@@ -30,8 +30,9 @@ node ../../scripts/make.mjs scenario.mjs
 node ../../scripts/qa-frames.mjs out/quickstart
 ```
 
-再对着你自己的系统做：把 `templates/scenario.mjs` 复制成 `scenarios/<id>.mjs`，按故事线改写。
-完整工作流见 `SKILL.md`，DSL 与旁白规则见 `references/dsl.md`。
+再对着你自己的系统做：把 `examples/quickstart/scenario.mjs` 复制成 `scenarios/<id>.mjs`，按故事线改写。
+正式开工前先做业务建模（scene-map → probe/survey → plan），完整工作流见 `SKILL.md`，
+DSL 与旁白规则见 `references/dsl.md`。
 
 ## 支持环境
 
