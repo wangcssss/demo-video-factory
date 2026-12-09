@@ -3,8 +3,8 @@ name: demo-video-factory
 description: 为「已在本地跑起来的 Web 系统」一条龙制作录屏+口播解说+烧录字幕的场景讲解视频。按目标时长（不限档位）写口播脚本，edge-tts 预合成实测句长，配音驱动无头 Chrome 录制，抽帧校验音画一致后才交付。当用户说：做讲解视频、录屏、口播、场景演示视频、把这套系统录成视频、重录某段旁白时使用。不适用于：剪辑实拍素材、纯动画/MG、PPT 视频、App 真机录屏、asciinema 终端幕，或不烧字幕交付。
 metadata:
   author: "wangcs"
-  version: "1.4.1"
-  changelog: "1.4.1 修复旁白混音缺 normalize=0 导致的音量渐强、移除 survey 默认口令硬编码、重录成片移入旧版归档、probe 行号查询改二分；1.4.0 业务建模阶段(scene-map 强制产物 + probe 源码摘要)、事件优先分镜(--events)、标注锚点语义化(text/fit/labelPos/shade)、fixed 区域放大边界；1.3.0 虚拟光标+点击涟漪、waitStable、profile 复用、字幕暗带自适应；1.2.0 镜头语言、档案采集、分镜规划、背景音乐；1.1.0 原版管线"
+  version: "1.5.0"
+  changelog: "1.5.0 探索模式(explore.mjs：observe/act 循环 + 黑名单围栏 + 事件草稿自动落盘)；1.4.1 修复旁白混音缺 normalize=0 导致的音量渐强、移除 survey 默认口令硬编码、重录成片移入旧版归档、probe 行号查询改二分；1.4.0 业务建模阶段(scene-map 强制产物 + probe 源码摘要)、事件优先分镜(--events)、标注锚点语义化(text/fit/labelPos/shade)、fixed 区域放大边界；1.3.0 虚拟光标+点击涟漪、waitStable、profile 复用、字幕暗带自适应；1.2.0 镜头语言、档案采集、分镜规划、背景音乐；1.1.0 原版管线"
 ---
 
 # Demo Video Factory · 录屏口播视频工厂
@@ -47,6 +47,7 @@ scripts/make.mjs        # 主管线：①TTS预合成量句长 ②无头Chrome�
 scripts/compose.mjs     # 仅重做字幕/混音时用（复用已有 mp3，不重录画面）
 scripts/probe.mjs       # ⓪ 源码摘要：路由 / 接口 / 状态枚举 / 说明句锚点 → source-digest.md
 scripts/survey.mjs      # ① 采集系统档案：遍历侧边栏路由，记录结构特征与可聚焦区块
+scripts/explore.mjs     # ⓪′ 探索模式：只有链接时，agent 循环 observe→act 自动产出事件草稿（带黑名单围栏）
 scripts/plan.mjs        # ② 分镜规划：目标时长 → 分镜表 + 脚本骨架（事件模式 / 指令模式 / 页面自动兜底）
 scripts/qa-frames.mjs   # 按 timeline.json 旁白中点自动抽帧 + 打印帧↔旁白清单
 references/business-scene.md  # ⓪ 业务建模：提问清单、四类系统骨架、事件合格标准
@@ -97,6 +98,26 @@ node "$SKILL/scripts/probe.mjs" --src ./frontend/src --out scenarios/source-dige
 **事件合格标准**：有触发、有动作、有结果、有说明句。缺一条就不进分镜。纯展示页、纯配置页、无数据页只能当开场，或直接淘汰。
 
 建模方法与四类系统骨架见 `references/business-scene.md`。
+
+### ⓪′ 探索模式（只有链接、没有建模输入时的替代入口）
+
+只有 URL、没有源码也没有人能讲清楚业务时，用 explore.mjs 让 agent 自己把系统走一遍，产出事件草稿。
+
+```sh
+node "$SKILL/scripts/explore.mjs" serve --base http://127.0.0.1:8017 --port 8124 --max-steps 30
+# 守护进程起来后，循环驱动（决策在会话里，脚本只做执行原语）：
+curl -s localhost:8124/observe                      # 结构摘要 + 可点候选（黑名单已滤）+ 截图
+curl -s -X POST localhost:8124/act -d '{"text":"刷新数据"}'   # 按文字点 / {"click":"#sel"} / fill / key / back / goto
+curl -s -X POST localhost:8124/events -d '{"system":"<name>"}'   # 轨迹聚合 → scenarios/<name>-events.json 草稿
+curl -s -X POST localhost:8124/close
+```
+
+**纪律**：
+
+1. **探索是真实点击**。只用测试环境；黑名单（删除/支付/提交/审批等）默认拦截，放行必须 `force:true` 且先向用户确认。
+2. 探索产物是**草稿**：events.json 里 `stmt / why / risk` 必须人工或模型补齐、过用户确认卡之后才能进 `plan.mjs --events`。跳过确认直接录 = 全自动档，只适合预览，不作为交付路径。
+3. 步数预算内优先覆盖主流程路由；每步看截图再决定下一步，不要盲点。
+4. URL 用 `127.0.0.1` 而不是 `localhost`——macOS 上 localhost 先走 IPv6，可能连到别的进程。
 
 ### ① 采集系统档案
 

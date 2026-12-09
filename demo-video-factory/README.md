@@ -30,6 +30,9 @@ node ../../scripts/qa-frames.mjs out/quickstart
 ```
 
 再对着你自己的系统做：把 `examples/quickstart/scenario.mjs` 复制成 `scenarios/<id>.mjs`，按故事线改写。
+只有链接、没人讲业务时，可用探索模式让 agent 自己走一遍系统出事件草稿：
+`node scripts/explore.mjs serve --base http://127.0.0.1:8017 --max-steps 30`，再按
+`observe / act / events / close` 四个接口循环驱动（探索是真实点击，只用测试环境，黑名单操作默认拦截）。
 正式开工前先做业务建模（scene-map → probe/survey → plan），完整工作流见 `SKILL.md`，
 DSL 与旁白规则见 `references/dsl.md`。
 
