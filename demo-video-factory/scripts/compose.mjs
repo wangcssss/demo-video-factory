@@ -4,7 +4,7 @@
 // timeline.json 已带 dur/t0/t1 时直接复用 make.mjs 预合成的 mp3
 import fs from 'node:fs'
 import path from 'node:path'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { FF, getDur } from './ff.mjs'
 
 const dir = process.argv[2]
@@ -17,14 +17,22 @@ if (!tl.length) { console.error('timeline.json 无解说句'); process.exit(1) }
 let W = 1480, H = 860
 try { const m = JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf8')); W = m.width || W; H = m.height || H } catch {}
 
-console.log(`[${path.basename(dir)}] 逐句配音（${voice}，已存在的 mp3 直接复用）`)
+// 逐句响度对齐目标：edge-tts 逐句合成的原生 mean_volume 有 ~1-3dB 波动，
+// 不对齐的话整片人声一句大一句小。测量每句 mp3 后补增益，纯增益不改变时长。
+const TARGET_MEAN = -24   // dB，实测云希音色旁白 mean 约 -25 ~ -27
+console.log(`[${path.basename(dir)}] 逐句配音+响度对齐（${voice}，目标 mean ${TARGET_MEAN}dB，已存在的 mp3 直接复用）`)
 for (let i = 0; i < tl.length; i++) {
   const mp3 = path.join(dir, `s${i}.mp3`)
   if (!fs.existsSync(mp3)) {
     execFileSync('python3', ['-m', 'edge_tts', '--voice', voice, '--text', tl[i].text, '--write-media', mp3], { stdio: ['ignore', 'pipe', 'pipe'] })
   }
   tl[i].dur = tl[i].dur || getDur(mp3)
-  console.log(`  s${i}: ${tl[i].dur.toFixed(2)}s @${tl[i].t0.toFixed(1)}s  ${tl[i].text.slice(0, 18)}…`)
+  const det = spawnSync(FF, ['-i', mp3, '-af', 'volumedetect', '-f', 'null', '-'], { encoding: 'utf8' }).stderr
+  const mean = parseFloat((det.match(/mean_volume: ([\-\d.]+) dB/) || [])[1])
+  const gain = Number.isFinite(mean) ? Math.max(-8, Math.min(8, TARGET_MEAN - mean)) : 0
+  tl[i]._gain = gain
+  const tag = Number.isFinite(mean) ? `${gain >= 0 ? '+' : ''}${gain.toFixed(1)}dB` : '跳过(测不到响度)'
+  console.log(`  s${i}: ${tl[i].dur.toFixed(2)}s @${tl[i].t0.toFixed(1)}s  ${tag}  ${tl[i].text.slice(0, 18)}…`)
 }
 
 const assPath = path.join(dir, 'timeline.ass')
@@ -76,7 +84,8 @@ if (bgm) args.push('-stream_loop', '-1', '-i', bgm)
 const fc = []
 for (let i = 0; i < tl.length; i++) {
   const ms = Math.round(tl[i].t0 * 1000)
-  fc.push(`[${i + 1}:a]adelay=${ms}|${ms}[a${i}]`)
+  const g = (tl[i]._gain ?? 0).toFixed(2)
+  fc.push(`[${i + 1}:a]volume=${g}dB,adelay=${ms}|${ms}[a${i}]`)
 }
 const mixIn = tl.map((_, i) => `[a${i}]`).join('')
 // normalize=0 必须加：adelay 错峰排布的流要到结尾才 EOF，amix 默认归一化会把
