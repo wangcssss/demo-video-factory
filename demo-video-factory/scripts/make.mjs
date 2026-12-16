@@ -429,7 +429,8 @@ for (let i = 0; i < scen.steps.length; i++) {
   if (step.narration) {
     const aStart = stepStart + 0.3
     const hold = aStart + step._dur + (step.tail ?? 0.9)
-    timeline.push({ text: step.narration, t0: aStart, dur: step._dur, t1: Math.max(opEnd, hold) })
+    const focused = (step.ops || []).some(op => op.focus || op.spotlight)
+    timeline.push({ text: step.narration, t0: aStart, dur: step._dur, t1: Math.max(opEnd, hold), focused })
     if (opEnd < hold) await page.waitForTimeout((hold - opEnd) * 1000)
     li++
   } else {

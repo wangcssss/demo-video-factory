@@ -3,8 +3,8 @@ name: demo-video-factory
 description: 为「已在本地跑起来的 Web 系统」一条龙制作录屏+口播解说+烧录字幕的场景讲解视频。按目标时长（不限档位）写口播脚本，edge-tts 预合成实测句长，配音驱动无头 Chrome 录制，抽帧校验音画一致后才交付。当用户说：做讲解视频、录屏、口播、场景演示视频、把这套系统录成视频、重录某段旁白时使用。不适用于：剪辑实拍素材、纯动画/MG、PPT 视频、App 真机录屏、asciinema 终端幕，或不烧字幕交付。
 metadata:
   author: "wangcs"
-  version: "1.5.1"
-  changelog: "1.5.1 逐句响度对齐（compose 实测每句 mp3 补增益，人声句间差从 ~1.4dB 压到 <0.2dB）；1.5.0 探索模式(explore.mjs：observe/act 循环 + 黑名单围栏 + 事件草稿自动落盘)；1.4.1 修复旁白混音缺 normalize=0 导致的音量渐强、移除 survey 默认口令硬编码、重录成片移入旧版归档、probe 行号查询改二分；1.4.0 业务建模阶段(scene-map 强制产物 + probe 源码摘要)、事件优先分镜(--events)、标注锚点语义化(text/fit/labelPos/shade)、fixed 区域放大边界；1.3.0 虚拟光标+点击涟漪、waitStable、profile 复用、字幕暗带自适应；1.2.0 镜头语言、档案采集、分镜规划、背景音乐；1.1.0 原版管线"
+  version: "1.6.0"
+  changelog: "1.6.0 聚焦铁律（含说明句的段落必配 focus/spotlight）+ timeline 记录聚焦状态 + qa-frames 按句标注并提醒未聚焦句；1.5.1 逐句响度对齐（compose 实测每句 mp3 补增益，人声句间差从 ~1.4dB 压到 <0.2dB）；1.5.0 探索模式(explore.mjs：observe/act 循环 + 黑名单围栏 + 事件草稿自动落盘)；1.4.1 修复旁白混音缺 normalize=0 导致的音量渐强、移除 survey 默认口令硬编码、重录成片移入旧版归档、probe 行号查询改二分；1.4.0 业务建模阶段(scene-map 强制产物 + probe 源码摘要)、事件优先分镜(--events)、标注锚点语义化(text/fit/labelPos/shade)、fixed 区域放大边界；1.3.0 虚拟光标+点击涟漪、waitStable、profile 复用、字幕暗带自适应；1.2.0 镜头语言、档案采集、分镜规划、背景音乐；1.1.0 原版管线"
 ---
 
 # Demo Video Factory · 录屏口播视频工厂
@@ -149,6 +149,8 @@ node "$SKILL/scripts/plan.mjs" --duration 90 --auto --score scenarios/score.json
 ### ③ 填旁白 + 时长自适应
 
 旁白围绕事件里的**说明句**写：结论、原因、建议、阈值从源码或页面原文取，不自由发挥。按骨架里标好的字数写（4.5 字/秒），写完把「待写…」整段替换掉。再跑 make.mjs 看预合成日志的实测秒数；总长偏离目标 ±10% 就增删段或改写句式。画面节奏由音频驱动，改字不改编排。
+
+**聚焦铁律：每个含说明句的段落，ops 里至少配一个 `focus` 或 `spotlight`**（优先级与写法见 references/dsl.md「标注锚点」）。聚焦是显式 op，骨架默认不带——漏写的片子就是全程全景巡游。qa-frames 输出会按句标「聚焦/——」，结尾列出未标注的句子：说明句所在段必须补，开场与过渡句可豁免。
 
 ### ④ 数据链 + 录制
 

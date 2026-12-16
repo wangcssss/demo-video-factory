@@ -17,6 +17,12 @@ for (let i = 0; i < tl.length; i++) {
   const mid = (tl[i].t0 + Math.max(tl[i].t1, tl[i].t0 + tl[i].dur)) / 2
   const png = path.join(qa, `qa${String(i + 1).padStart(2, '0')}.png`)
   execFileSync(FF, ['-y', '-ss', mid.toFixed(2), '-i', final, '-frames:v', '1', png], { stdio: ['ignore', 'ignore', 'ignore'] })
-  console.log(`${png} | t=${mid.toFixed(1)}s | ${tl[i].text}`)
+  const mark = tl[i].focused ? '聚焦' : '——'
+  console.log(`${png} | t=${mid.toFixed(1)}s | ${mark} | ${tl[i].text}`)
+}
+const thin = tl.map((e, i) => ({ e, i })).filter(({ e }) => e.text && !e.focused)
+if (thin.length) {
+  console.log(`\n⚠ 以下 ${thin.length} 句没有推近/聚光标注（SKILL.md ③：含说明句的段落至少一个 focus；开场、过渡句可忽略）：`)
+  for (const { e, i } of thin) console.log(`  句${i + 1}: ${e.text.slice(0, 30)}…`)
 }
 console.log(`\n共 ${tl.length} 帧。逐帧 Read 图片，核对旁白声称 vs 画面元素。`)
