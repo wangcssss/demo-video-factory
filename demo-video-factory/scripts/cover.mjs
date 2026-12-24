@@ -185,7 +185,7 @@ h1 .line2{color:#e9fbff}
 <div class="col">
   <div class="brandrow">
     <div class="mark"><svg viewBox="0 0 24 24" fill="none"><path d="M12 2.6l2.2 6.3 6.3 2.2-6.3 2.2L12 19.6l-2.2-6.3L3.5 11.1l6.3-2.2L12 2.6z" fill="#fff"/><circle cx="18.6" cy="17.6" r="1.9" fill="#bff3ff"/></svg></div>
-    <span class="brand">${esc(cover.brand || '')}</span>
+    ${cover.brand ? `<span class="brand">${esc(cover.brand)}</span>` : ''}
     ${cover.badge ? `<span class="badge"><i></i>${esc(cover.badge)}</span>` : ''}
   </div>
   <h1>${titleLines.map((l, i) => `<span class="${i === titleLines.length - 1 ? 'line2' : ''}">${esc(l)}</span>`).join('<br>')}</h1>

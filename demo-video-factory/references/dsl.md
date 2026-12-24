@@ -179,7 +179,7 @@ node "$SKILL/scripts/cover.mjs" scenarios/<id>.mjs   # → out/<id>/cover.png（
 
 ```js
 cover: {
-  brand: '华兴隆科技能源',                 // 左上品牌名（自带图形标）
+  brand: '',                               // 可选：左上品牌名（自带图形标）；客户向封面留空，不渲染品牌名
   badge: 'AI 化改造',                      // 可选：品牌右侧强调色徽标
   title: '碳觅能碳\n综合管理平台',          // 主标题，\n 强制分行（2 行大字是最大钩子）
   subtitle: '碳小觅 AI 助手\n一句话完成能碳管理', // 可选：1~2 行副标题
@@ -202,7 +202,7 @@ cover: {
 |---|---|---|
 | `title` | 必填 | 主标题，`\n` 分行；自动按列宽算字号（默认列宽 700px、上限 122px），可用 `titleSize` 指定 |
 | `subtitle` / `tags` | 空 | 副标题（支持 `\n`）、功能胶囊数组（每个建议 ≤ 6 字） |
-| `brand` / `badge` / `footnote` | 空 | 品牌行、强调徽标、底部标语 |
+| `brand` / `badge` / `footnote` | 空 | 品牌行（`brand` 可留空：不渲染品牌名，只留图形标 + `badge`）、强调徽标、底部标语 |
 | `urlText` / `callout` | 空 | 浏览器地址栏文字、叠放卡片标签 |
 | `shots` | 必填 | `{ name, actions?, selector?, src?, role?, settle? }[]`；第一张为主图、第二张为前景卡片（可用 `role:'main'/'panel'` 指定） |
 | `theme` | 深蓝科技 | `accent`（标签描边）、`accentStrong`（主青）、`accent2`（橙红强调）、`ink`、`sub`、`bg`（CSS 背景） |
@@ -226,7 +226,7 @@ cover: {
 2. **真实产品界面占画面主体（约 60%）**：文字栏在左约 40%，界面截图在右叠层；不要用插画/图标撑封面。
 3. **功能点 3~5 个短标签**，每个 ≤ 6 字，与视频里讲的能力一一对应，不要罗列页面名。
 4. **配色克制**：白字压深色底，强调色只用一种（默认橙红 `#E4572E`，与录屏 `focus` 标注色一致）；胶囊用主色青。
-5. **客户向口径**：文案与成片一致，不放「演示」「测试」「Demo」字样，不写页面上没有的数字。
+5. **客户向口径**：文案与成片一致，不放「演示」「测试」「Demo」字样，不写页面上没有的数字，**不放甲方/厂商品牌名**（`brand` 留空，左上只留图形标 + `badge`）。
 6. **素材必须是真实页面**：shot 里复用录制手势（点掉引导气泡、点开悬浮球、点 chip、滚到结果态、`selector` 截面板）；截图前用 `eval` 清除无关浮层。
 7. **字体**：系统字体栈 PingFang SC / 微软雅黑 / Noto Sans CJK；Linux / Windows 缺中文字体时先装 Noto Sans CJK，否则字形会回退或出方块。
 8. 小尺寸自检：`sips -Z 480 out/<id>/cover.png --out /tmp/cover-small.png`（macOS）后 Read，主标题与主界面仍可辨认才算过。

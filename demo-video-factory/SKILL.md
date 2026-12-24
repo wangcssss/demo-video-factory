@@ -3,8 +3,8 @@ name: demo-video-factory
 description: 为「已在本地跑起来的 Web 系统」一条龙制作录屏+口播解说+烧录字幕+封面的场景讲解视频。按目标时长（不限档位）写口播脚本，edge-tts 预合成实测句长，配音驱动无头 Chrome 录制，抽帧校验音画一致后才交付。当用户说：做讲解视频、录屏、口播、场景演示视频、把这套系统录成视频、做视频封面、重录某段旁白时使用。不适用于：剪辑实拍素材、纯动画/MG、PPT 视频、App 真机录屏、asciinema 终端幕，或不烧字幕交付。
 metadata:
   author: "wangcs"
-  version: "1.7.1"
-  changelog: "1.7.1 修复封面未进成片：默认作片头（2.5s，cover.duration 可配，0=不进片）拼在 final.mp4 最前，片头不压字幕暗带；自动裁掉录屏开头 about:blank/花屏帧（detectTrimStart → meta.trimStart）；timeline.json 对齐成片时间轴；make 改为先封面后合成；edge-tts 单句失败自动重试；1.7.0 新增封面生成（场景 cover 字段 + scripts/cover.mjs：实拍页面素材 + 16:9 深蓝模板 + 功能胶囊 + 叠层卡片，make 自动生成，旧封面随旧版归档）；1.6.0 聚焦铁律（含说明句的段落必配 focus/spotlight）+ timeline 记录聚焦状态 + qa-frames 按句标注并提醒未聚焦句；1.5.1 逐句响度对齐（compose 实测每句 mp3 补增益，人声句间差从 ~1.4dB 压到 <0.2dB）；1.5.0 探索模式(explore.mjs：observe/act 循环 + 黑名单围栏 + 事件草稿自动落盘)；1.4.1 修复旁白混音缺 normalize=0 导致的音量渐强、移除 survey 默认口令硬编码、重录成片移入旧版归档、probe 行号查询改二分；1.4.0 业务建模阶段(scene-map 强制产物 + probe 源码摘要)、事件优先分镜(--events)、标注锚点语义化(text/fit/labelPos/shade)、fixed 区域放大边界；1.3.0 虚拟光标+点击涟漪、waitStable、profile 复用、字幕暗带自适应；1.2.0 镜头语言、档案采集、分镜规划、背景音乐；1.1.0 原版管线"
+  version: "1.7.2"
+  changelog: "1.7.2 封面 brand 可留空（不渲染品牌名，仅保留图形标 + badge；客户向封面不露甲方/厂商品牌名）；1.7.1 修复封面未进成片：默认作片头（2.5s，cover.duration 可配，0=不进片）拼在 final.mp4 最前，片头不压字幕暗带；自动裁掉录屏开头 about:blank/花屏帧（detectTrimStart → meta.trimStart）；timeline.json 对齐成片时间轴；make 改为先封面后合成；edge-tts 单句失败自动重试；1.7.0 新增封面生成（场景 cover 字段 + scripts/cover.mjs：实拍页面素材 + 16:9 深蓝模板 + 功能胶囊 + 叠层卡片，make 自动生成，旧封面随旧版归档）；1.6.0 聚焦铁律（含说明句的段落必配 focus/spotlight）+ timeline 记录聚焦状态 + qa-frames 按句标注并提醒未聚焦句；1.5.1 逐句响度对齐（compose 实测每句 mp3 补增益，人声句间差从 ~1.4dB 压到 <0.2dB）；1.5.0 探索模式(explore.mjs：observe/act 循环 + 黑名单围栏 + 事件草稿自动落盘)；1.4.1 修复旁白混音缺 normalize=0 导致的音量渐强、移除 survey 默认口令硬编码、重录成片移入旧版归档、probe 行号查询改二分；1.4.0 业务建模阶段(scene-map 强制产物 + probe 源码摘要)、事件优先分镜(--events)、标注锚点语义化(text/fit/labelPos/shade)、fixed 区域放大边界；1.3.0 虚拟光标+点击涟漪、waitStable、profile 复用、字幕暗带自适应；1.2.0 镜头语言、档案采集、分镜规划、背景音乐；1.1.0 原版管线"
 ---
 
 # Demo Video Factory · 录屏口播视频工厂
@@ -174,7 +174,7 @@ qa-frames 抽全部旁白中点帧 → 逐帧 Read 比对旁白声称 vs 画面�
 5. 环境坑先读 references/dsl.md 最后一节（ffprobe 不在 PATH、zsh 分词、saveAs 回退）。
 6. **没有 scene-map 不许写旁白**。换系统先交业务场景地图（角色、事件、触发、结果、说明句、锚点），再谈分镜；跳过这一步，出来的必然是页面巡游。
 7. **标注只标说明句**。结论、原因、建议优先于整卡；一镜最多两个标注，颜色必须与 UI 主色不同。规则见 references/dsl.md「标注锚点」。
-8. **封面与成片同口径，且默认进成片片头**。封面素材只截真实页面，文案与成片一致；客户向封面不放「演示」「测试」「Demo」等字样，不写页面里没有的数字。主标题两行大字 + 3~5 个功能标签，缩到 480px 宽仍能读清。配了 `cover` 的成片必须自带片头封面（`final.mp4` 前 `cover.duration` 秒，默认 2.5s）；交付前抽帧确认 0~duration 是封面、正片第一帧是真实界面（无加载空白/花屏）。
+8. **封面与成片同口径，且默认进成片片头**。封面素材只截真实页面，文案与成片一致；客户向封面不放「演示」「测试」「Demo」等字样，不写页面里没有的数字，**也不放甲方/厂商品牌名**（`brand` 留空，仅保留图形标 + badge）；主标题两行大字 + 3~5 个功能标签，缩到 480px 宽仍能读清。配了 `cover` 的成片必须自带片头封面（`final.mp4` 前 `cover.duration` 秒，默认 2.5s）；交付前抽帧确认 0~duration 是封面、正片第一帧是真实界面（无加载空白/花屏）。
 
 ## 网络与数据边界
 
