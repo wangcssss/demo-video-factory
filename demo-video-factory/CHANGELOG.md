@@ -4,6 +4,26 @@
 **修订版本**＝修复与文档措辞；**主版本**＝DSL 破坏性变更（如字段改名、必填项调整）。
 每次发布同步更新 `SKILL.md` 里的 `metadata.version`。
 
+## 1.7.1
+
+### 修复
+
+- **封面作为片头进入成片**：1.7.0 只产出独立 `cover.png`，成片最前面没有封面。现在 `cover.mjs` 额外写 `out/<id>/cover.json`
+  （`duration` 默认 2.5s，`cover.duration: 0` 只出封面图不进片）；`compose.mjs` 检测到 `cover.json` 且 `duration > 0` 时，
+  把 `cover.png` 拼在 `final.mp4` 最前面（前 0.4s 淡入后硬切正片），片头期间不画字幕暗带（`drawbox enable='gte(t,duration)'`）。
+- **裁掉录屏开头空白/花屏帧**：Playwright 录的 `raw.webm` 开头约 0.76~0.8s 是 about:blank/加载前空白与花屏帧（此前成片直接以花屏开头）。
+  新增 `ff.mjs#detectTrimStart`：用 ffmpeg `entropy` 逐帧算归一化 Y 熵，连续 2 帧 ≥ 0.16 判为内容开始（实测空白帧 0~0.12、界面 0.6+、浅色页约 0.24）。
+  make.mjs 把探测值写入 `meta.json.trimStart`；compose.mjs 用 `trim=start=…,setpts=PTS-STARTPTS` 裁掉后再拼片头，BGM 时长与淡出同步扣除。
+- **timeline.json 统一为成片时间轴**：make.mjs 生成封面后按 `shift = coverDur - trimStart` 平移每句 `t0/t1` 再写回，字幕、抽帧与成片一致；
+  旧产物没有 `meta.trimStart` 按 0 处理，没有 `cover.json` 时只告警跳过片头（不破坏向后兼容）。
+- **edge-tts 单句重试**：make / compose 预合成遇 `NoAudioReceived` 等瞬时失败自动重试 3 次（间隔 2s/4s），减少整轮重跑。
+
+### 变更
+
+- **make.mjs 顺序**：录制 → 探测 `trimStart` 写 `meta.json` → ② 生成封面（`cover.png` + `cover.json`）→ 平移 timeline → ③ compose（拼片头+裁开头+烧字幕+混音）。
+  旧 `cover.json` 随旧版成片归档，重录时清理。
+- **文档**：`references/dsl.md`「封面（cover）」补 `duration` 字段、片头合成/时间轴口径与开头空白说明；`examples/quickstart/scenario.mjs` 显式写 `duration: 2.5`。
+
 ## 1.7.0
 
 ### 新增

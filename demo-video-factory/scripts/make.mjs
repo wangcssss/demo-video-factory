@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 // 配音驱动录屏流水线：node <skill>/scripts/make.mjs <scenario.mjs> [voice]
 // ① 预合成全部解说拿到精确句长 ② 每步画面停留 = max(操作耗时, 音频+tail)，结构上杜绝人声重叠
-// ③ 录制完成后调用 compose.mjs 复用 mp3 烧 ASS 字幕并混音 → out/<id>/final.mp4
-// ④ 场景配置了 cover 时再调用 cover.mjs 生成封面 → out/<id>/cover.png
+// ③ 场景配置了 cover 时先调用 cover.mjs 生成封面 → out/<id>/cover.png + cover.json
+// ④ 录制完成后调用 compose.mjs 复用 mp3 烧 ASS 字幕并混音 → out/<id>/final.mp4（cover.json 有 duration 时把封面作片头拼在最前）
 // 场景文件里的 ops 见 templates/scenario.mjs；输出目录在当前工作目录的 out/<id>/
 import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { FF, getDur } from './ff.mjs'
+import { FF, getDur, detectTrimStart } from './ff.mjs'
 import { loadChromium } from './deps.mjs'
 
 const { chromium } = await loadChromium()
@@ -30,9 +30,10 @@ if (fs.existsSync(finalPath)) {
   fs.mkdirSync(oldDir, { recursive: true })
   fs.renameSync(finalPath, path.join(oldDir, 'final.mp4'))
   if (fs.existsSync(path.join(outDir, 'cover.png'))) fs.renameSync(path.join(outDir, 'cover.png'), path.join(oldDir, 'cover.png'))
+  if (fs.existsSync(path.join(outDir, 'cover.json'))) fs.renameSync(path.join(outDir, 'cover.json'), path.join(oldDir, 'cover.json'))
   console.log(`上一版成片 → ${oldDir}/final.mp4`)
 }
-for (const f of ['raw.webm', 'timeline.json', 'timeline.ass', 'meta.json', 'cover.png']) {
+for (const f of ['raw.webm', 'timeline.json', 'timeline.ass', 'meta.json', 'cover.png', 'cover.json']) {
   fs.rmSync(path.join(outDir, f), { force: true })
 }
 for (const d of ['webm', 'qa', 'cover-shots']) {
@@ -55,11 +56,26 @@ if (pending.length) {
 }
 const lines = scen.steps.filter(s => s.narration)
 console.log(`[${scen.id}] 预合成 ${lines.length} 句解说（${voice}）`)
+// edge-tts 偶发 NoAudioReceived / 网络抖动：单句重试 3 次，仍失败才中止
+function tts(text, mp3) {
+  for (let k = 1; k <= 3; k++) {
+    try {
+      execFileSync('python3', ['-m', 'edge_tts', '--voice', voice, '--text', text, '--write-media', mp3], { stdio: ['ignore', 'pipe', 'pipe'] })
+      if (fs.existsSync(mp3) && fs.statSync(mp3).size > 1000) return
+      throw new Error('edge-tts 没有产出音频')
+    } catch (e) {
+      if (k === 3) throw e
+      console.log(`    TTS 第 ${k} 次失败，重试… (${(e.stderr?.toString() || e.message).trim().split('\n').pop()})`)
+      execFileSync('sleep', [String(k * 2)])
+    }
+  }
+}
 let li = 0
 for (const step of scen.steps) {
   if (!step.narration) continue
   const mp3 = path.join(outDir, `s${li}.mp3`)
-  execFileSync('python3', ['-m', 'edge_tts', '--voice', voice, '--text', step.narration, '--write-media', mp3], { stdio: ['ignore', 'pipe', 'pipe'] })
+  fs.rmSync(mp3, { force: true })
+  tts(step.narration, mp3)
   step._dur = getDur(mp3)
   console.log(`  s${li}: ${step._dur.toFixed(2)}s  ${step.narration.slice(0, 16)}…`)
   li++
@@ -454,14 +470,37 @@ try {
   fs.renameSync(path.join(dir, files[0]), path.join(outDir, 'raw.webm'))
 }
 
-// ③ 烧字幕+混音（mp3 已存在，compose 直接复用）
-execFileSync(process.execPath, [path.join(here, 'compose.mjs'), outDir, voice, scen.bgm || '', String(scen.bgmLufs ?? -30)], { stdio: 'inherit' })
+// Playwright 录屏开头是 about:blank/加载前的空白画面（可能还有花屏帧），探测并裁掉
+const rawTrim = detectTrimStart(path.join(outDir, 'raw.webm'))
+const trimStart = Math.min(rawTrim, Math.min(...timeline.map(e => e.t0)))
+if (trimStart > 0) {
+  const metaPath = path.join(outDir, 'meta.json')
+  const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'))
+  meta.trimStart = trimStart
+  fs.writeFileSync(metaPath, JSON.stringify(meta))
+  console.log(`裁掉录屏开头空白 ${trimStart.toFixed(2)}s${rawTrim > trimStart ? `（原始 ${rawTrim.toFixed(2)}s，受首句时间限制）` : ''}`)
+}
 
-// ④ 封面（可选）：失败不阻断成片，只提示单独重跑
+// ③ 封面（可选）：先生成 cover.png + cover.json；compose 会把封面插在成片最前面作片头
+let coverDur = 0
 if (scen.cover) {
   try {
     execFileSync(process.execPath, [path.join(here, 'cover.mjs'), path.resolve(scenFile)], { stdio: 'inherit' })
+    try {
+      coverDur = Math.max(0, Number(JSON.parse(fs.readFileSync(path.join(outDir, 'cover.json'), 'utf8')).duration) || 0)
+    } catch {}
   } catch (e) {
-    console.warn(`封面生成失败（成片不受影响）：${e.message}\n可单独重跑：node "${path.join(here, 'cover.mjs')}" ${scenFile}`)
+    console.warn(`封面生成失败（成片不受影响，仅无片头封面）：${e.message}\n可单独重跑：node "${path.join(here, 'cover.mjs')}" ${scenFile}`)
   }
 }
+
+// timeline.json 统一记录成片时间轴：裁掉开头 trimStart 秒、片头封面再占 coverDur 秒
+const shift = coverDur - trimStart
+if (shift !== 0) {
+  for (const e of timeline) { e.t0 += shift; e.t1 += shift }
+  fs.writeFileSync(path.join(outDir, 'timeline.json'), JSON.stringify(timeline, null, 2))
+  console.log(`时间轴对齐成片：封面片头 +${coverDur}s，裁掉开头 -${trimStart.toFixed(2)}s，共平移 ${shift >= 0 ? '+' : ''}${shift.toFixed(2)}s`)
+}
+
+// ④ 烧字幕+混音（mp3 已存在，compose 直接复用；按 meta.trimStart 裁开头，有 cover.json 时拼片头封面）
+execFileSync(process.execPath, [path.join(here, 'compose.mjs'), outDir, voice, scen.bgm || '', String(scen.bgmLufs ?? -30)], { stdio: 'inherit' })

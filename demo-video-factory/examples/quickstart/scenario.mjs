@@ -10,8 +10,9 @@ export default {
   id: 'quickstart',
   width: 1480,
   height: 860,
-  // 封面示例（v1.7.0）：make 跑完自动生成 out/quickstart/cover.png
+  // 封面示例（v1.7.1）：make 跑完自动生成 out/quickstart/cover.png，并作为 2.5s 片头插在 final.mp4 最前面
   cover: {
+    duration: 2.5,   // 片头时长（秒）；默认 2.5，0 = 只出封面图不进成片
     brand: '设备健康管理系统',
     badge: 'Quickstart',
     title: '设备健康\n一屏掌握',

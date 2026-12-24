@@ -212,4 +212,8 @@ await page.waitForTimeout(200)
 const outPng = path.join(outDir, 'cover.png')
 await page.screenshot({ path: outPng })
 await browser.close()
-console.log(`封面已生成：${outPng}（${W}×${H}${cover.scale && cover.scale !== 1 ? ` @${cover.scale}x` : ''}）`)
+
+// 片头时长（秒）：compose.mjs 检测到 cover.json 且 duration>0 时，把 cover.png 拼在成片最前面
+const duration = Math.max(0, Number(cover.duration ?? 2.5) || 0)
+fs.writeFileSync(path.join(outDir, 'cover.json'), JSON.stringify({ duration, width: W, height: H }, null, 2))
+console.log(`封面已生成：${outPng}（${W}×${H}${cover.scale && cover.scale !== 1 ? ` @${cover.scale}x` : ''}，片头 ${duration}s）`)

@@ -169,12 +169,12 @@ export default {
 - 长度任意，短了会自动循环（用 `-stream_loop -1` 喂入）；循环接缝处若明显，换成 60s 以上的曲子。
 - 节奏建议 60~90 BPM 的轻电子/氛围/钢琴，不要有强鼓点——鼓点会和画面切换打架。
 
-## 封面（cover，v1.7.0）
+## 封面（cover，v1.7.1）
 
-场景文件加 `cover` 字段，make.mjs ④ 会在成片后自动调用 `cover.mjs`（失败只告警，不阻断成片）；也可单独运行：
+场景文件加 `cover` 字段，make.mjs 会在录制后先调用 `cover.mjs` 生成 `out/<id>/cover.png` + `cover.json`，再合成成片时把封面作为片头插在 `final.mp4` 最前面（默认 2.5s，`duration: 0` 只出封面图不进片；失败只告警，不阻断成片，此时成片无片头封面）；也可单独运行：
 
 ```sh
-node "$SKILL/scripts/cover.mjs" scenarios/<id>.mjs   # → out/<id>/cover.png（1920×1080）
+node "$SKILL/scripts/cover.mjs" scenarios/<id>.mjs   # → out/<id>/cover.png（1920×1080）+ cover.json（片头时长）
 ```
 
 ```js
@@ -187,6 +187,7 @@ cover: {
   urlText: '碳觅能碳综合管理平台 · 数据总览', // 可选：主图浏览器地址栏文字（居中）
   callout: 'AI 用电分析',                  // 可选：贴在叠放卡片右上角的强调色标签
   footnote: 'AI 化改造 · 让能碳管理一句话完成', // 可选：左下角小字标语
+  duration: 2.5,                           // 可选：片头时长（秒），默认 2.5；0 = 只出封面图不进成片
   // theme: { accent, accentStrong, accent2, ink, sub, bg }, // 可选：不写用深蓝科技默认主题
   shots: [
     // 第一张 = 整页主图（放进浏览器 chrome 卡片）；actions 复用 make 的操作子集：goto/waitFor/wait/eval/click/clickText
@@ -206,10 +207,18 @@ cover: {
 | `shots` | 必填 | `{ name, actions?, selector?, src?, role?, settle? }[]`；第一张为主图、第二张为前景卡片（可用 `role:'main'/'panel'` 指定） |
 | `theme` | 深蓝科技 | `accent`（标签描边）、`accentStrong`（主青）、`accent2`（橙红强调）、`ink`、`sub`、`bg`（CSS 背景） |
 | `width` / `height` / `scale` | 1920 / 1080 / 1 | `scale:2` 输出 3840×2160 |
+| `duration` | 2.5 | 片头时长（秒）：`cover.json` 记录该值，compose 把封面拼在成片最前面 `duration` 秒；`0` = 只生成 `cover.png` 不进成片 |
 | `viewport` | `scen.width×scen.height` | 截图视口；素材固定以 2x DPR 存到 `out/<id>/cover-shots/` |
 | 版式微调 | — | `columnWidth`、`subtitleSize`、`tagSize`、`mainWidth`、`panelLeft`、`panelTop`、`panelWidth` |
 
 模板布局：左侧 = 品牌行（图形标 + brand + badge）→ 两行主标题 → 副标题 → 功能胶囊 → 底部标语；右侧 = 浏览器窗口主图（微 3D 倾斜、向右出血）+ 前景叠放卡片（微旋转、青色描边）。截图复用 `profile-<scen.profile || scen.id>` 的登录态/本地存储。
+
+**片头合成与时间轴口径（v1.7.1）**：
+
+- 片头：`compose.mjs` 输入 `-loop 1 -t duration -i cover.png`，缩放到成片画幅（非 16:9 场景轻微裁边）、前 0.4s 淡入，然后硬切到幕布正片；字幕暗带（`drawbox`）只在 `t ≥ duration` 的正片显示，不会压暗封面。封面画幅默认 1920×1080，成片为场景 `width×height`（如 1600×900），会自动缩放/裁切。
+- 开头空白裁剪：Playwright 录的 `raw.webm` 开头是 about:blank/加载前空白（实测约 0.76~0.80s，首帧可能花屏）。`ff.mjs#detectTrimStart` 用 ffmpeg `entropy` 逐帧归一化 Y 熵探测，连续 2 帧 ≥ 0.16 视为界面出现（实测空白 0~0.12、界面 0.6+、大面积白底浅色页约 0.24）；make.mjs 把结果写入 `meta.json.trimStart`，compose 用 `trim=start=…,setpts=PTS-STARTPTS` 裁掉，BGM 时长/淡出同步扣除（无 `meta.trimStart` 按 0 处理）。
+- 时间轴：`timeline.json` 始终是**成片时间轴**——make.mjs 在生成封面后按 `shift = coverDuration − trimStart` 平移每句 `t0/t1` 再写回（首句 `t0` 原为录屏坐标，平移后 ≥ `duration`）。qa-frames 按它抽帧。用 `compose.mjs` 单独重烧字幕/混音时直接复用即可；手动改过 timeline.json 需自行保持成片坐标。
+- `cover.json` 缺失但存在 `cover.png`（1.7.0 旧产物）：compose 告警并跳过片头，只出无片头成片。
 
 **版式规则（参考市面 SaaS / 产品讲解视频封面惯例）**：
 
@@ -240,7 +249,8 @@ cover: {
 ## 环境坑（macOS 实测）
 
 - ffprobe 通常不在 PATH：一切时长/抽帧都用 `scripts/ff.mjs` 导出的 FF（优先 `~/.demo-video/deps` 内的 ffmpeg 平台包，其次 PATH）。
-- edge-tts 偶发网络瞬断：重试即可。
+- edge-tts 偶发网络瞬断（`NoAudioReceived`）：make / compose 已对单句失败自动重试 3 次（2s/4s），仍失败再重跑。
+- **录屏开头空白/花屏**：Playwright `raw.webm` 开头约 0.7~0.8s 是 about:blank/加载前画面，v1.7.1 起 make 自动探测写入 `meta.json.trimStart` 并由 compose 裁掉；若某个页面首屏熵低于阈值 0.16（极浅色纯白页）可能裁过头/裁不到，先抽 t=0~1s 帧核对，必要时调 `ff.mjs#detectTrimStart` 的 `threshold`。
 - zsh 下 `===` 触发 glob、`set -- $var` 不分词：批处理脚本用 `bash -c` 包。
 - launchPersistentContext 下 `video.saveAs` 可能抛错：make.mjs 已回退为取 webm 目录里最新文件。
 - PingFangUI 字体告警无害。

@@ -1,7 +1,9 @@
 #!/usr/bin/env node
-// 配音+字幕合成器：node compose.mjs out/<id> [voice]
+// 配音+字幕合成器：node compose.mjs out/<id> [voice] [bgm] [bgmLufs]
 // 依赖：python3 -m edge_tts、@ffmpeg-installer ffmpeg（含 libass）
 // timeline.json 已带 dur/t0/t1 时直接复用 make.mjs 预合成的 mp3
+// 片头封面：out/<id>/cover.json（duration>0）+ cover.png 存在时，把封面插在成片最前面 duration 秒；
+// 此时 timeline.json 必须是成片时间轴（含片头偏移，make.mjs 自动处理；手改 timeline 时记得一起后移）。
 import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -14,8 +16,22 @@ const bgm = process.argv[4] || ''
 const bgmLufs = Number(process.argv[5] || -30)   // 音乐标准化目标响度，比人声低约 12dB
 const tl = JSON.parse(fs.readFileSync(path.join(dir, 'timeline.json'), 'utf8'))
 if (!tl.length) { console.error('timeline.json 无解说句'); process.exit(1) }
-let W = 1480, H = 860
-try { const m = JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf8')); W = m.width || W; H = m.height || H } catch {}
+let W = 1480, H = 860, trimStart = 0
+try {
+  const m = JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf8'))
+  W = m.width || W; H = m.height || H
+  trimStart = Math.max(0, Number(m.trimStart) || 0)   // make.mjs 探测的录屏开头空白秒数
+} catch {}
+
+// 片头封面：cover.mjs 生成的 cover.json 决定时长（默认 2.5s，0 表示只出封面图不进片）
+const coverPng = path.join(dir, 'cover.png')
+let coverDur = 0
+if (fs.existsSync(path.join(dir, 'cover.json'))) {
+  try { coverDur = Math.max(0, Number(JSON.parse(fs.readFileSync(path.join(dir, 'cover.json'), 'utf8')).duration) || 0) } catch {}
+  if (!fs.existsSync(coverPng)) coverDur = 0
+} else if (fs.existsSync(coverPng)) {
+  console.warn('发现 cover.png 但缺少 cover.json（非 v1.7.1+ 生成），跳过片头封面')
+}
 
 // 逐句响度对齐目标：edge-tts 逐句合成的原生 mean_volume 有 ~1-3dB 波动，
 // 不对齐的话整片人声一句大一句小。测量每句 mp3 后补增益，纯增益不改变时长。
@@ -24,7 +40,19 @@ console.log(`[${path.basename(dir)}] 逐句配音+响度对齐（${voice}，目�
 for (let i = 0; i < tl.length; i++) {
   const mp3 = path.join(dir, `s${i}.mp3`)
   if (!fs.existsSync(mp3)) {
-    execFileSync('python3', ['-m', 'edge_tts', '--voice', voice, '--text', tl[i].text, '--write-media', mp3], { stdio: ['ignore', 'pipe', 'pipe'] })
+    // edge-tts 偶发 NoAudioReceived / 网络抖动：重试 3 次
+    for (let k = 1; k <= 3; k++) {
+      try {
+        execFileSync('python3', ['-m', 'edge_tts', '--voice', voice, '--text', tl[i].text, '--write-media', mp3], { stdio: ['ignore', 'pipe', 'pipe'] })
+        if (fs.existsSync(mp3) && fs.statSync(mp3).size > 1000) break
+        throw new Error('edge-tts 没有产出音频')
+      } catch (e) {
+        fs.rmSync(mp3, { force: true })
+        if (k === 3) throw e
+        console.warn(`  s${i}: TTS 第 ${k} 次失败，重试…`)
+        execFileSync('sleep', [String(k * 2)])
+      }
+    }
   }
   tl[i].dur = tl[i].dur || getDur(mp3)
   const det = spawnSync(FF, ['-i', mp3, '-af', 'volumedetect', '-f', 'null', '-'], { encoding: 'utf8' }).stderr
@@ -76,16 +104,20 @@ for (const e of tl) {
 fs.writeFileSync(assPath, header + body)
 
 const final = path.join(dir, 'final.mp4')
-const args = ['-y', '-i', path.join(dir, 'raw.webm')]
+const useCover = coverDur > 0
+const args = ['-y']
+if (useCover) args.push('-loop', '1', '-t', String(coverDur), '-i', coverPng)
+args.push('-i', path.join(dir, 'raw.webm'))
+const mp3Base = useCover ? 2 : 1
 for (let i = 0; i < tl.length; i++) args.push('-i', path.join(dir, `s${i}.mp3`))
-const bgmIdx = tl.length + 1
+const bgmIdx = mp3Base + tl.length
 if (bgm) args.push('-stream_loop', '-1', '-i', bgm)
 
 const fc = []
 for (let i = 0; i < tl.length; i++) {
   const ms = Math.round(tl[i].t0 * 1000)
   const g = (tl[i]._gain ?? 0).toFixed(2)
-  fc.push(`[${i + 1}:a]volume=${g}dB,adelay=${ms}|${ms}[a${i}]`)
+  fc.push(`[${mp3Base + i}:a]volume=${g}dB,adelay=${ms}|${ms}[a${i}]`)
 }
 const mixIn = tl.map((_, i) => `[a${i}]`).join('')
 // normalize=0 必须加：adelay 错峰排布的流要到结尾才 EOF，amix 默认归一化会把
@@ -94,7 +126,8 @@ fc.push(`${mixIn}amix=inputs=${tl.length}:duration=longest:dropout_transition=0:
 
 if (bgm) {
   // 背景音乐：循环到视频长度 → 压到极低 → 首尾淡入淡出 → 人声出现时自动让位（ducking）
-  const dur = getDur(path.join(dir, 'raw.webm')) || 60
+  const rawDur = getDur(path.join(dir, 'raw.webm')) || 60
+  const dur = Math.max(0, rawDur - trimStart) + coverDur
   const fadeOutAt = Math.max(0, dur - 2.5)
   fc.push('[voice]asplit=2[vm][vk]')
   fc.push(
@@ -108,14 +141,36 @@ if (bgm) {
 } else {
   fc.push('[voice]alimiter=limit=0.9[aout]')
 }
-args.push(
-  '-filter_complex', fc.join(';'),
-  '-vf', `drawbox=x=0:y=ih-${barH}:w=iw:h=${barH}:color=black@0.32:t=fill,ass=${assPath.replace(/([\\:,])/g, '\\$1')}`,
-  '-map', '0:v', '-map', '[aout]',
-  '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-r', '30',
-  '-c:a', 'aac', '-b:a', '160k',
-  final
-)
+// 片头封面期间不画字幕暗带（enable 仅正片生效）；无封面时 drawbox 始终生效
+const drawbox = `drawbox=x=0:y=ih-${barH}:w=iw:h=${barH}:color=black@0.32:t=fill${useCover ? `:enable='gte(t,${coverDur})'` : ''}`
+const vfChain = `${drawbox},ass=${assPath.replace(/([\\:,])/g, '\\$1')}`
+// 裁掉录屏开头空白/花屏帧（about:blank/加载前画面），时间戳归零
+const rawTrim = trimStart > 0 ? `trim=start=${trimStart},setpts=PTS-STARTPTS,` : ''
+if (trimStart > 0) console.log(`裁掉录屏开头空白 ${trimStart.toFixed(2)}s`)
+if (useCover) {
+  // 封面铺满目标画幅（16:9 素材在非 16:9 场景上轻微裁边），淡入 0.4s 后硬切到录屏画面
+  fc.push(`[0:v]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},setsar=1,fps=30,format=yuv420p,fade=t=in:st=0:d=0.4[cv]`)
+  fc.push(`[1:v]${rawTrim}setsar=1,fps=30,format=yuv420p[rv]`)
+  fc.push(`[cv][rv]concat=n=2:v=1:a=0[vbase]`)
+  fc.push(`[vbase]${vfChain}[vout]`)
+  args.push(
+    '-filter_complex', fc.join(';'),
+    '-map', '[vout]', '-map', '[aout]',
+    '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-r', '30',
+    '-c:a', 'aac', '-b:a', '160k',
+    final
+  )
+} else {
+  args.push(
+    '-filter_complex', fc.join(';'),
+    '-vf', rawTrim + vfChain,
+    '-map', '0:v', '-map', '[aout]',
+    '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-r', '30',
+    '-c:a', 'aac', '-b:a', '160k',
+    final
+  )
+}
+if (useCover) console.log(`片头封面：cover.png（${coverDur}s）`)
 console.log('ffmpeg 烧字幕+混音 →', final)
 execFileSync(FF, args, { stdio: ['ignore', 'ignore', 'inherit'] })
-console.log('完成：', final, `(${getDur(final).toFixed(1)}s)`)
+console.log('完成：', final, `(${getDur(final).toFixed(1)}s)${useCover ? `，含片头封面 ${coverDur}s` : ''}`)
