@@ -10,6 +10,19 @@ export default {
   id: 'quickstart',
   width: 1480,
   height: 860,
+  // 封面示例（v1.7.0）：make 跑完自动生成 out/quickstart/cover.png
+  cover: {
+    brand: '设备健康管理系统',
+    badge: 'Quickstart',
+    title: '设备健康\n一屏掌握',
+    subtitle: '三张指标卡 · 关键设备清单\n绿色结论一眼可见',
+    tags: ['综合设备效率', '在线设备', '今日告警', '健康结论'],
+    urlText: '设备健康大屏 · Quickstart 示例',
+    footnote: '免服务器示例 · 跑通全管线',
+    shots: [
+      { name: 'main', actions: [{ goto: PAGE }, { waitFor: '.cards' }, { wait: 600 }] }
+    ]
+  },
   steps: [
     {
       narration: '这是免服务器的快速示例。页面上是一块设备健康大屏，顶部三张指标卡：综合设备效率、在线设备数量和今日告警条数。',

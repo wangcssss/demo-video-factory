@@ -169,6 +169,59 @@ export default {
 - 长度任意，短了会自动循环（用 `-stream_loop -1` 喂入）；循环接缝处若明显，换成 60s 以上的曲子。
 - 节奏建议 60~90 BPM 的轻电子/氛围/钢琴，不要有强鼓点——鼓点会和画面切换打架。
 
+## 封面（cover，v1.7.0）
+
+场景文件加 `cover` 字段，make.mjs ④ 会在成片后自动调用 `cover.mjs`（失败只告警，不阻断成片）；也可单独运行：
+
+```sh
+node "$SKILL/scripts/cover.mjs" scenarios/<id>.mjs   # → out/<id>/cover.png（1920×1080）
+```
+
+```js
+cover: {
+  brand: '华兴隆科技能源',                 // 左上品牌名（自带图形标）
+  badge: 'AI 化改造',                      // 可选：品牌右侧强调色徽标
+  title: '碳觅能碳\n综合管理平台',          // 主标题，\n 强制分行（2 行大字是最大钩子）
+  subtitle: '碳小觅 AI 助手\n一句话完成能碳管理', // 可选：1~2 行副标题
+  tags: ['语音控制设备', '批量关停确认', '用电分析', '一键生成报告', '一句话导航'], // 3~5 个功能胶囊
+  urlText: '碳觅能碳综合管理平台 · 数据总览', // 可选：主图浏览器地址栏文字（居中）
+  callout: 'AI 用电分析',                  // 可选：贴在叠放卡片右上角的强调色标签
+  footnote: 'AI 化改造 · 让能碳管理一句话完成', // 可选：左下角小字标语
+  // theme: { accent, accentStrong, accent2, ink, sub, bg }, // 可选：不写用深蓝科技默认主题
+  shots: [
+    // 第一张 = 整页主图（放进浏览器 chrome 卡片）；actions 复用 make 的操作子集：goto/waitFor/wait/eval/click/clickText
+    { name: 'main', actions: [{ goto: BASE }, { waitFor: '.ov-page' }, { wait: 700 }] },
+    // 第二张 = 前景叠放卡片；selector 触发元素截图，不写 selector 则为整页截图；也可用 { name, src: '/abs/a.png' } 直接引用已有图片
+    { name: 'panel', selector: '.panel-wrap', actions: [/* 点开助手 → 点快捷指令 → 等图表 → 滚到结果态 */] }
+  ]
+}
+```
+
+| 字段 | 默认 | 说明 |
+|---|---|---|
+| `title` | 必填 | 主标题，`\n` 分行；自动按列宽算字号（默认列宽 700px、上限 122px），可用 `titleSize` 指定 |
+| `subtitle` / `tags` | 空 | 副标题（支持 `\n`）、功能胶囊数组（每个建议 ≤ 6 字） |
+| `brand` / `badge` / `footnote` | 空 | 品牌行、强调徽标、底部标语 |
+| `urlText` / `callout` | 空 | 浏览器地址栏文字、叠放卡片标签 |
+| `shots` | 必填 | `{ name, actions?, selector?, src?, role?, settle? }[]`；第一张为主图、第二张为前景卡片（可用 `role:'main'/'panel'` 指定） |
+| `theme` | 深蓝科技 | `accent`（标签描边）、`accentStrong`（主青）、`accent2`（橙红强调）、`ink`、`sub`、`bg`（CSS 背景） |
+| `width` / `height` / `scale` | 1920 / 1080 / 1 | `scale:2` 输出 3840×2160 |
+| `viewport` | `scen.width×scen.height` | 截图视口；素材固定以 2x DPR 存到 `out/<id>/cover-shots/` |
+| 版式微调 | — | `columnWidth`、`subtitleSize`、`tagSize`、`mainWidth`、`panelLeft`、`panelTop`、`panelWidth` |
+
+模板布局：左侧 = 品牌行（图形标 + brand + badge）→ 两行主标题 → 副标题 → 功能胶囊 → 底部标语；右侧 = 浏览器窗口主图（微 3D 倾斜、向右出血）+ 前景叠放卡片（微旋转、青色描边）。截图复用 `profile-<scen.profile || scen.id>` 的登录态/本地存储。
+
+**版式规则（参考市面 SaaS / 产品讲解视频封面惯例）**：
+
+1. **一张封面只服务一个钩子**：主标题 2 行大字（每行 4~7 字），缩到 480px 宽仍能一眼读完，其余信息让位。
+2. **真实产品界面占画面主体（约 60%）**：文字栏在左约 40%，界面截图在右叠层；不要用插画/图标撑封面。
+3. **功能点 3~5 个短标签**，每个 ≤ 6 字，与视频里讲的能力一一对应，不要罗列页面名。
+4. **配色克制**：白字压深色底，强调色只用一种（默认橙红 `#E4572E`，与录屏 `focus` 标注色一致）；胶囊用主色青。
+5. **客户向口径**：文案与成片一致，不放「演示」「测试」「Demo」字样，不写页面上没有的数字。
+6. **素材必须是真实页面**：shot 里复用录制手势（点掉引导气泡、点开悬浮球、点 chip、滚到结果态、`selector` 截面板）；截图前用 `eval` 清除无关浮层。
+7. **字体**：系统字体栈 PingFang SC / 微软雅黑 / Noto Sans CJK；Linux / Windows 缺中文字体时先装 Noto Sans CJK，否则字形会回退或出方块。
+8. 小尺寸自检：`sips -Z 480 out/<id>/cover.png --out /tmp/cover-small.png`（macOS）后 Read，主标题与主界面仍可辨认才算过。
+
 ## 录制前置数据链（每次录制前执行）
 
 - 在项目 `scenarios/README.md` 沉淀档案：登录端点与测试账号获取方式（只记方式不记口令）、数据重置端点与参数取值（大小写/中英文都要试）、异步种子数据的等待时间（如劣化曲线要跑几分钟才到位，不等就开录，旁白里「已进入危险区」不成立）。

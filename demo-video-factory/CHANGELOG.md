@@ -4,6 +4,19 @@
 **修订版本**＝修复与文档措辞；**主版本**＝DSL 破坏性变更（如字段改名、必填项调整）。
 每次发布同步更新 `SKILL.md` 里的 `metadata.version`。
 
+## 1.7.0
+
+### 新增
+
+- **视频封面 `scripts/cover.mjs`**：场景文件新增 `cover` 配置（`brand / badge / title / subtitle / tags / urlText / callout / footnote / theme / shots`），
+  用无头 Chrome 按 `shots[].actions` 截真实页面素材（整页主图 + `selector` 元素截图，2x DPR），
+  再套内置 1920×1080 深蓝科技模板合成 `out/<id>/cover.png`：左侧品牌行 + 两行主标题 + 副标题 + 功能胶囊 + 标语，
+  右侧浏览器窗口主图 + 前景叠放卡片 + 橙红 callout。没配 `cover` 的场景不受影响。
+- **make.mjs 集成**：配置 `cover` 的场景在成片后自动生成封面（失败只告警，不阻断成片）；
+  重录时旧 `cover.png` 随旧版成片归档到 `out/<id>/旧版/<时间戳>/`，并清理 `cover-shots/`。
+- **文档**：`references/dsl.md` 新增「封面（cover）」章节（字段表、版式规则、小尺寸自检）；
+  `SKILL.md` 工作流加 ⑥ 封面与铁律 8（封面与成片同口径）；`examples/quickstart` 加 cover 示例。
+
 ## 1.6.0
 
 ### 新增

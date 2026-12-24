@@ -8,6 +8,7 @@
 - **时长自适应**：60s / 90s / 120s / 180s 四档字数预算，预合成日志直接给出偏离，按档增删段落即可。
 - **画面聚焦**：`highlight` 描边环、`spotlight` 聚光压暗、`cursor` 假光标（录屏不含鼠标指针，箭头自动移到点击目标并放涟漪）。聚焦层画在页面顶层覆盖层，不改动被录系统任何样式，不受祖先容器裁剪，滚动与重渲染自动跟随。
 - **抽帧质检闭环**：按每句旁白中点自动抽帧，逐帧核对「旁白声称 vs 画面元素」，不符只改旁白、只重录受影响那条。交付门槛，不是可选步骤。
+- **视频封面**：场景文件里写 `cover`（品牌、徽标、两行主标题、功能胶囊、真实页面 `shots`），由无头 Chrome 实拍主图 + 前景卡片，按 1920×1080 深蓝模板合成 `out/<id>/cover.png`；make 跑完自动生成，客户向、缩到 480px 宽仍可读。
 - **旁白写作规则**：只说此刻画面上有的东西、数字先核实、多音字改写规避、会漂移的量用描述性措辞。
 - **本地执行**：无遥测、无上传。
 
@@ -28,6 +29,8 @@ cd examples/quickstart
 node ../../scripts/make.mjs scenario.mjs
 node ../../scripts/qa-frames.mjs out/quickstart
 ```
+
+示例同样带 `cover` 配置，会顺带产出 `out/quickstart/cover.png`（封面单独重跑：`node ../../scripts/cover.mjs scenario.mjs`）。
 
 再对着你自己的系统做：把 `examples/quickstart/scenario.mjs` 复制成 `scenarios/<id>.mjs`，按故事线改写。
 只有链接、没人讲业务时，可用探索模式让 agent 自己走一遍系统出事件草稿：

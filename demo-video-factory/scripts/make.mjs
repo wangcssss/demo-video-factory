@@ -2,6 +2,7 @@
 // 配音驱动录屏流水线：node <skill>/scripts/make.mjs <scenario.mjs> [voice]
 // ① 预合成全部解说拿到精确句长 ② 每步画面停留 = max(操作耗时, 音频+tail)，结构上杜绝人声重叠
 // ③ 录制完成后调用 compose.mjs 复用 mp3 烧 ASS 字幕并混音 → out/<id>/final.mp4
+// ④ 场景配置了 cover 时再调用 cover.mjs 生成封面 → out/<id>/cover.png
 // 场景文件里的 ops 见 templates/scenario.mjs；输出目录在当前工作目录的 out/<id>/
 import fs from 'node:fs'
 import path from 'node:path'
@@ -28,12 +29,13 @@ if (fs.existsSync(finalPath)) {
   const oldDir = path.join(outDir, '旧版', stamp)
   fs.mkdirSync(oldDir, { recursive: true })
   fs.renameSync(finalPath, path.join(oldDir, 'final.mp4'))
+  if (fs.existsSync(path.join(outDir, 'cover.png'))) fs.renameSync(path.join(outDir, 'cover.png'), path.join(oldDir, 'cover.png'))
   console.log(`上一版成片 → ${oldDir}/final.mp4`)
 }
-for (const f of ['raw.webm', 'timeline.json', 'timeline.ass', 'meta.json']) {
+for (const f of ['raw.webm', 'timeline.json', 'timeline.ass', 'meta.json', 'cover.png']) {
   fs.rmSync(path.join(outDir, f), { force: true })
 }
-for (const d of ['webm', 'qa']) {
+for (const d of ['webm', 'qa', 'cover-shots']) {
   fs.rmSync(path.join(outDir, d), { recursive: true, force: true })
 }
 fs.mkdirSync(path.join(outDir, 'webm'), { recursive: true })
@@ -454,3 +456,12 @@ try {
 
 // ③ 烧字幕+混音（mp3 已存在，compose 直接复用）
 execFileSync(process.execPath, [path.join(here, 'compose.mjs'), outDir, voice, scen.bgm || '', String(scen.bgmLufs ?? -30)], { stdio: 'inherit' })
+
+// ④ 封面（可选）：失败不阻断成片，只提示单独重跑
+if (scen.cover) {
+  try {
+    execFileSync(process.execPath, [path.join(here, 'cover.mjs'), path.resolve(scenFile)], { stdio: 'inherit' })
+  } catch (e) {
+    console.warn(`封面生成失败（成片不受影响）：${e.message}\n可单独重跑：node "${path.join(here, 'cover.mjs')}" ${scenFile}`)
+  }
+}
